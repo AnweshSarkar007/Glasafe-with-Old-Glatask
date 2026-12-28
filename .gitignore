@@ -1,0 +1,48 @@
+.env
+.env.local
+.env.production
+.env.development
+
+node_modules/
+logs/
+csv/
+.claude/
+!.claude/
+!.claude/agents/
+!.claude/agents/*.md
+.claude/settings.local.json
+
+.vscode/
+
+dist/
+build/
+.next/
+out/
+
+coverage/
+test-results/
+playwright-report/
+
+*.log
+*.tmp
+*.temp
+*.db
+*.sqlite
+
+.DS_Store
+Thumbs.db
+.vercel
+.env*
+
+# Local Graphify codebase graph artifacts
+graphify-out/
+
+# Playwright local credentials and generated artifacts
+backend/.env.playwright
+backend/playwright/.auth/
+backend/playwright-report/
+backend/test-results/
+
+# Local agent runs and stray shell output
+/.ralph/
+/tore --staged .env
