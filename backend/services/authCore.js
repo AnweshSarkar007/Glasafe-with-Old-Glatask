@@ -81,6 +81,18 @@ async function loadEmployeeById(id) {
   return data;
 }
 
+async function loadGlaTaskEmployeeById(id) {
+  const columns = `${EMPLOYEE_SELECT_COLUMNS}, gla_task_role, gla_task_categories, gla_task_display_name`;
+  const { data, error } = await supabase
+    .from("employee_users")
+    .select(columns)
+    .eq("id", id)
+    .single();
+
+  if (error || !data || data.is_active !== true) return null;
+  return data;
+}
+
 module.exports = {
   AUTH_COOKIE_NAME,
   SESSION_MAX_AGE,
@@ -89,5 +101,6 @@ module.exports = {
   getJwtSecret,
   safeUser,
   loadEmployeeById,
+  loadGlaTaskEmployeeById,
   supabase
 };
