@@ -62,7 +62,8 @@ const {
   normalizeUserRole,
   getJwtSecret,
   safeUser,
-  loadEmployeeById
+  loadEmployeeById,
+  loadGlaTaskEmployeeById
 } = require("./services/authCore");
 const influencerCore = require("./services/influencerCore");
 const creatorDocumentStore = require("./services/creatorDocumentStore");
@@ -1410,13 +1411,183 @@ app.delete("/api/influencers/:id/followups/:followupId", requireAuth, requireIns
   res.status(410).json({ success: false, error: "Historical follow-ups are read-only. Remove a work follow-up from its Work Details history." });
 });
 
-app.get("/api/glatask/my-tasks", requireAuth, async (req, res) => {
+function requireGlaTaskRequest(req, res, next) {
+  if (req.user?.id && req.glaTaskUser?.id === req.user.id) return next();
+  return res.status(401).json({ success: false, error: "Authentication required" });
+}
+
+async function requireGlaTaskAuth(req, res, next) {
+  const authStarted = req.glaTaskPerf ? process.hrtime.bigint() : null;
   try {
-    const [data, givenDeadlines] = await Promise.all([
-      glaTaskCore.myTasks(supabase, req.user.id, { category: req.query.category, status: req.query.status }),
-      req.query.includeGivenDeadlines === "1" ? glaTaskCore.givenDeadlines(supabase, req.user.id) : undefined
-    ]);
-    res.json({ success: true, data, givenDeadlines });
+    const token = req.cookies?.[AUTH_COOKIE_NAME];
+    if (!token) {
+      if (authStarted !== null) {
+        req.glaTaskPerf.authMs = Number(process.hrtime.bigint() - authStarted) / 1e6;
+        req.glaTaskPerf.authOutcome = "rejected";
+        req.glaTaskPerf.outcome = "authentication_required";
+      }
+      return res.status(401).json({ success: false, error: "Authentication required" });
+    }
+    const verifyStarted = req.glaTaskPerf ? process.hrtime.bigint() : null;
+    let decoded;
+    try { decoded = jwt.verify(token, getJwtSecret()); }
+    finally { if (verifyStarted !== null) req.glaTaskPerf.jwtVerifyMs = Number(process.hrtime.bigint() - verifyStarted) / 1e6; }
+    const accountStarted = req.glaTaskPerf ? process.hrtime.bigint() : null;
+    let employee;
+    try { employee = await glaTaskCore.trackPendingRead(req.glaTaskPerf, "load_active_gla_task_account", () => loadGlaTaskEmployeeById(decoded.id)); }
+    finally { if (accountStarted !== null) req.glaTaskPerf.accountReadMs = Number(process.hrtime.bigint() - accountStarted) / 1e6; }
+    if (!employee) {
+      if (authStarted !== null) {
+        req.glaTaskPerf.authMs = Number(process.hrtime.bigint() - authStarted) / 1e6;
+        req.glaTaskPerf.authOutcome = "rejected";
+        req.glaTaskPerf.outcome = "authentication_required";
+      }
+      return res.status(401).json({ success: false, error: "Authentication required" });
+    }
+    req.employeeRow = employee;
+    req.user = safeUser(employee);
+    if (authStarted !== null) {
+      req.glaTaskPerf.authMs = Number(process.hrtime.bigint() - authStarted) / 1e6;
+      req.glaTaskPerf.authOutcome = "success";
+    }
+    const validationStarted = req.glaTaskPerf ? process.hrtime.bigint() : null;
+    req.glaTaskUser = await glaTaskCore.getUser(supabase, decoded.id, employee);
+    if (validationStarted !== null) req.glaTaskPerf.glaTaskValidationMs = Number(process.hrtime.bigint() - validationStarted) / 1e6;
+    return next();
+  } catch (err) {
+    if (authStarted !== null && req.glaTaskPerf.authMs === null) {
+      req.glaTaskPerf.authMs = Number(process.hrtime.bigint() - authStarted) / 1e6;
+      req.glaTaskPerf.authOutcome = "error";
+    }
+    if (req.glaTaskPerf) {
+      req.glaTaskPerf.outcome = `error_${err?.code || err?.status || "unknown"}`;
+      if (req.glaTaskPerf.glaTaskValidationMs === null && req.glaTaskPerf.authOutcome === "success") {
+        req.glaTaskPerf.glaTaskValidationMs = Math.max(0, Number(process.hrtime.bigint() - authStarted) / 1e6 - req.glaTaskPerf.authMs);
+        req.glaTaskPerf.glaTaskValidationOutcome = `error_${err?.code || err?.status || "unknown"}`;
+      }
+    }
+    if (!req.user) return res.status(401).json({ success: false, error: "Authentication required" });
+    return res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
+  }
+}
+
+let activeGlaTaskPerfRequests = 0;
+
+app.use("/api/glatask", (req, res, next) => {
+  if (process.env.GLATASK_PERF !== "1") return next();
+  const pathname = String(req.originalUrl || "").split("?", 1)[0];
+  const kind = req.method === "POST" && pathname === "/api/glatask/tasks" ? "create"
+    : req.method === "POST" && pathname === "/api/glatask/notifications/read" ? "notifications-read" : "request";
+  const route = pathname
+    .replace(/^\/api\/glatask\/?/, "")
+    .replace(/^tasks\/[^/]+\/actions$/, "tasks/:id/actions")
+    .replace(/^tasks\/[^/]+\/submission-attachment$/, "tasks/:id/submission-attachment")
+    .replace(/^tasks\/[^/]+$/, "tasks/:id")
+    .replace(/^$/, "root")
+    .replace(/\//g, "-");
+  activeGlaTaskPerfRequests += 1;
+  const perf = req.glaTaskPerf = { kind, route, trace: crypto.randomUUID(), started: process.hrtime.bigint(), authMs: null, authOutcome: null, jwtVerifyMs: null, accountReadMs: null, glaTaskValidationMs: null, glaTaskValidationOutcome: null, serviceSpans: [], pendingServiceOperations: [], activeRequestsAtStart: activeGlaTaskPerfRequests, operationName: null, operationMs: null, operationStartedOffsetMs: null, operationAttempts: 0, operationOutcome: null, action: null, outcome: null, logged: false, disconnectObserved: false, downstreamCompletionLogged: false };
+  res.setHeader("X-GlaTask-Trace", perf.trace);
+  const originalWriteHead = res.writeHead;
+  res.writeHead = function (...args) {
+    if (!res.headersSent) {
+      if (perf.authMs === null && !req.user) {
+        perf.authMs = Number(process.hrtime.bigint() - perf.started) / 1e6;
+        perf.authOutcome = "rejected";
+      }
+      const totalMs = Number(process.hrtime.bigint() - perf.started) / 1e6;
+      const metrics = [
+        `gla-total;dur=${totalMs.toFixed(2)}`,
+        ...(perf.authMs === null ? [] : [`gla-auth;dur=${perf.authMs.toFixed(2)}`]),
+        ...(perf.jwtVerifyMs === null ? [] : [`gla-jwt;dur=${perf.jwtVerifyMs.toFixed(2)}`]),
+        ...(perf.accountReadMs === null ? [] : [`gla-account;dur=${perf.accountReadMs.toFixed(2)}`]),
+        ...(perf.glaTaskValidationMs === null ? [] : [`gla-validation;dur=${perf.glaTaskValidationMs.toFixed(2)}`]),
+        `gla-route;dur=${Math.max(0, totalMs - (perf.authMs || 0) - (perf.glaTaskValidationMs || 0)).toFixed(2)}`,
+        ...perf.serviceSpans.map(span => `gla-service;desc="${span.operation}";dur=${span.elapsed_ms.toFixed(2)}`),
+        ...(perf.operationMs === null ? [] : [`gla-operation;dur=${perf.operationMs.toFixed(2)}`]),
+        `gla-trace;desc=\"${perf.trace}\"`
+      ];
+      res.setHeader("Server-Timing", metrics.join(", "));
+    }
+    return originalWriteHead.apply(this, args);
+  };
+  const report = outcome => {
+    if (perf.logged) return;
+    perf.logged = true;
+    const responseLifecycle = outcome === "client_closed" ? "client_closed" : "finished";
+    if (responseLifecycle === "client_closed") {
+      perf.disconnectObserved = true;
+      perf.disconnectedAt = process.hrtime.bigint();
+      perf.pendingServiceOperationsAtResponseEnd = [...perf.pendingServiceOperations];
+    }
+    const activeRequestsAtEnd = Math.max(0, activeGlaTaskPerfRequests - 1);
+    activeGlaTaskPerfRequests = activeRequestsAtEnd;
+    const finalOutcome = outcome || perf.outcome || (res.statusCode < 400 ? "success" : `http_error_${res.statusCode}`);
+    const totalMs = Number(process.hrtime.bigint() - perf.started) / 1e6;
+    const record = {
+      type: kind === "create" ? "glatask-create-perf" : kind === "notifications-read" ? "glatask-notifications-read-perf" : "glatask-request-perf",
+      ...(kind === "request" ? { method: req.method, route: perf.route } : {}),
+      ...(perf.action ? { action: perf.action } : {}),
+      trace: perf.trace,
+      total_ms: totalMs,
+      auth_ms: perf.authMs,
+      jwt_verify_ms: perf.jwtVerifyMs,
+      account_read_ms: perf.accountReadMs,
+      gla_task_validation_ms: perf.glaTaskValidationMs,
+      route_ms: Number.isFinite(totalMs - (perf.authMs || 0) - (perf.glaTaskValidationMs || 0)) ? Math.max(0, totalMs - (perf.authMs || 0) - (perf.glaTaskValidationMs || 0)) : null,
+      status: res.statusCode,
+      outcome: finalOutcome,
+      response_lifecycle: responseLifecycle,
+      active_glatask_requests_at_start: perf.activeRequestsAtStart,
+      active_glatask_requests_at_end: activeRequestsAtEnd,
+      pending_service_operations_at_response_end: [...perf.pendingServiceOperations]
+    };
+    for (const span of perf.serviceSpans) {
+      const spanEnd = span.start_offset_ms + span.elapsed_ms;
+      span.overlap_count = perf.serviceSpans.filter(other => other !== span
+        && other.start_offset_ms < spanEnd
+        && other.start_offset_ms + other.elapsed_ms > span.start_offset_ms).length;
+    }
+    record.spans = [
+      ...(perf.authMs === null ? [] : [{ operation: "authenticate_and_load_account", parent: "request", start_offset_ms: 0, elapsed_ms: perf.authMs, attempts: 1, outcome: perf.authOutcome || "success" }]),
+      ...(perf.jwtVerifyMs === null ? [] : [{ operation: "verify_session_jwt", parent: "authenticate_and_load_account", start_offset_ms: 0, elapsed_ms: perf.jwtVerifyMs, attempts: 1, outcome: perf.authOutcome || "success" }]),
+      ...(perf.accountReadMs === null ? [] : [{ operation: "load_active_gla_task_account", parent: "authenticate_and_load_account", start_offset_ms: perf.jwtVerifyMs || 0, elapsed_ms: perf.accountReadMs, attempts: 1, outcome: perf.authOutcome || "success" }]),
+      ...(perf.glaTaskValidationMs === null ? [] : [{ operation: "validate_glatask_role_from_authenticated_row", parent: "request", start_offset_ms: perf.authMs, elapsed_ms: perf.glaTaskValidationMs, attempts: 1, outcome: perf.glaTaskValidationOutcome || "success" }]),
+      ...perf.serviceSpans,
+      { operation: perf.route, parent: "request", start_offset_ms: (perf.authMs || 0) + (perf.glaTaskValidationMs || 0), elapsed_ms: record.route_ms, attempts: 1, outcome: finalOutcome },
+      ...(perf.operationMs === null ? [] : [{ operation: perf.operationName || (kind === "create" ? "task_create_rpc" : "notifications_read_rpc"), parent: perf.route, start_offset_ms: perf.operationStartedOffsetMs, elapsed_ms: perf.operationMs, attempts: perf.operationAttempts, outcome: perf.operationOutcome || "success" }])
+    ];
+    if (kind !== "request") record[kind === "create" ? "rpc_ms" : "operation_ms"] = perf.operationMs;
+    else if (perf.operationName) record.operation_ms = perf.operationMs;
+    if (perf.operationAttempts) record.operation_attempts = perf.operationAttempts;
+    console.info(JSON.stringify(record));
+  };
+  res.once("finish", () => report());
+  res.once("close", () => { if (!res.writableFinished) report("client_closed"); });
+  next();
+}, requireGlaTaskAuth);
+
+app.get("/api/glatask/my-tasks", requireGlaTaskRequest, async (req, res) => {
+  try {
+    const data = await glaTaskCore.myTasks(supabase, req.user.id, { category: req.query.category, status: req.query.status }, req.glaTaskPerf);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
+  }
+});
+
+app.get("/api/glatask/assigned-by-me", requireGlaTaskRequest, async (req, res) => {
+  try {
+    res.json({ success: true, data: await glaTaskCore.assignedByMe(supabase, req.user.id, req.glaTaskUser, req.glaTaskPerf) });
+  } catch (err) {
+    res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
+  }
+});
+
+app.get("/api/glatask/completed-tasks", requireGlaTaskRequest, async (req, res) => {
+  try {
+    const data = await glaTaskCore.completedTasks(supabase, req.user.id, req.query);
+    res.json({ success: true, data });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
@@ -1433,19 +1604,22 @@ function glaTaskHttpStatus(error) {
 }
 
 function glaTaskErrorMessage(error) {
+  if (error?.status === 503 && /can_assign_tasks/i.test(error?.message || "")) return error.message;
   if (["PGRST202", "PGRST205", "42P01", "42703"].includes(error?.code)) return "GlaTask database changes must be applied before this feature is available.";
   return error?.message || "GlaTask request failed";
 }
 
-app.get("/api/glatask/context", requireAuth, async (req, res) => {
+app.get("/api/glatask/context", requireGlaTaskRequest, async (req, res) => {
   try {
-    res.json({ success: true, data: await glaTaskCore.getContext(supabase, req.user.id) });
+    res.setHeader("Cache-Control", "no-store");
+    const data = await glaTaskCore.getContext(supabase, req.user.id, req.glaTaskUser, req.glaTaskPerf);
+    res.json({ success: true, data: { ...data, portalUser: req.user } });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.get("/api/glatask/team-tasks", requireAuth, async (req, res) => {
+app.get("/api/glatask/team-tasks", requireGlaTaskRequest, async (req, res) => {
   try {
     const data = await glaTaskCore.teamOverview(supabase, req.user.id, {
       category: req.query.category || undefined,
@@ -1454,117 +1628,286 @@ app.get("/api/glatask/team-tasks", requireAuth, async (req, res) => {
       status: req.query.status || undefined,
       deadlineFrom: req.query.deadlineFrom || undefined,
       deadlineTo: req.query.deadlineTo || undefined
-    });
+    }, req.glaTaskUser, req.glaTaskPerf);
     res.json({ success: true, data });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.get("/api/glatask/workload", requireAuth, async (req, res) => {
+app.get("/api/glatask/workload", requireGlaTaskRequest, async (req, res) => {
   try {
-    res.json({ success: true, data: await glaTaskCore.workload(supabase, req.user.id) });
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const pageSize = 20;
+    const result = await glaTaskCore.workload(supabase, req.user.id, {
+      employee: req.query.employee || undefined,
+      category: req.query.category || undefined,
+      giver: req.query.giver || undefined,
+      status: req.query.status || undefined,
+      dateFrom: req.query.dateFrom || undefined,
+      dateTo: req.query.dateTo || undefined
+    }, req.glaTaskUser, req.glaTaskPerf);
+    const rows = result;
+    const visibleEffort = rows.filter(row => row.timer_visible);
+    const pending = rows.filter(row => !["completed", "cancelled"].includes(row.status));
+    const summary = {
+      pending_tasks: pending.length,
+      pending_approvals: rows.filter(row => row.status === "waiting_approval").length,
+      overdue: pending.filter(row => row.overdue).length,
+      estimated_minutes: pending.reduce((sum, row) => sum + (Number(row.time_needed_minutes) || 0), 0),
+      recorded_seconds: visibleEffort.reduce((sum, row) => sum + (Number(row.actual_seconds) || 0), 0),
+      ...(req.query.employee ? { overall_productivity_percent: result.overall_productivity_percent ?? null } : {}),
+      running_tasks: visibleEffort.filter(row => row.timer_running).length,
+      running_names: visibleEffort.filter(row => row.timer_running).map(row => `${row.assigned_to_name}: ${row.task_name}`),
+      running_timers: visibleEffort.filter(row => row.timer_running).map(row => ({ actual_seconds: row.actual_seconds, base_seconds: row.timer_base_seconds, started_at: row.timer_started_at })),
+      by_assignee: Object.fromEntries([...new Set(pending.map(row => row.assigned_to))].map(id => {
+        const assigned = pending.filter(row => row.assigned_to === id);
+        return [id, { pending_tasks: assigned.length, overdue: assigned.filter(row => row.overdue).length, estimated_minutes: assigned.reduce((sum, row) => sum + (Number(row.time_needed_minutes) || 0), 0) }];
+      }))
+    };
+    const employees = new Map((result.employees || []).map(row => [row.id, row]));
+    res.json({ success: true, data: rows.slice((page - 1) * pageSize, page * pageSize), summary, total: rows.length, page, pageSize, totalPages: Math.ceil(rows.length / pageSize), filter_options: { employees: [...employees.values()].sort((a, b) => a.name.localeCompare(b.name)), categories: result.categories || [], givers: result.givers || [] } });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.get("/api/glatask/approvals", requireAuth, async (req, res) => {
+app.get("/api/glatask/approvals", requireGlaTaskRequest, async (req, res) => {
   try {
-    res.json({ success: true, data: await glaTaskCore.approvals(supabase, req.user.id) });
+    res.json({ success: true, data: await glaTaskCore.approvals(supabase, req.user.id, req.glaTaskUser) });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.get("/api/glatask/notifications", requireAuth, async (req, res) => {
+app.get("/api/glatask/approvals/count", requireGlaTaskRequest, async (req, res) => {
   try {
-    res.json({ success: true, data: await glaTaskCore.notifications(supabase, req.user.id) });
+    res.json({ success: true, data: { count: await glaTaskCore.approvalCount(supabase, req.user.id, req.glaTaskUser) } });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.get("/api/glatask/tab-cues", requireAuth, async (req, res) => {
+app.get("/api/glatask/notifications", requireGlaTaskRequest, async (req, res) => {
   try {
-    res.json({ success: true, data: await glaTaskCore.tabCues(supabase, req.user.id) });
+    const limit = Math.min(100, Math.max(15, parseInt(req.query.limit, 10) || 15));
+    const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+    const all = await glaTaskCore.notifications(supabase, req.user.id, Number.MAX_SAFE_INTEGER, new Date(), req.glaTaskPerf);
+    res.json({ success: true, data: all.slice(offset, offset + limit), has_more: all.length > offset + limit, unread_count: all.filter(row => !row.read_at).length });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.post("/api/glatask/tab-cues/read", requireAuth, async (req, res) => {
+app.get("/api/glatask/notifications/history", requireGlaTaskRequest, async (req, res) => {
   try {
-    const updated = await glaTaskCore.markTabEventsSeen(supabase, req.user.id, req.body?.section);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const requestedSize = parseInt(req.query.pageSize, 10) || 50;
+    const pageSize = [25, 50, 100].includes(requestedSize) ? requestedSize : 50;
+    const result = await glaTaskCore.notificationHistory(supabase, req.user.id, {
+      dateFrom: req.query.dateFrom,
+      dateTo: req.query.dateTo,
+      page,
+      pageSize
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
+  }
+});
+
+app.get("/api/glatask/tab-cues", requireGlaTaskRequest, async (req, res) => {
+  try {
+    res.json({ success: true, data: await glaTaskCore.tabCues(supabase, req.user.id, req.glaTaskPerf) });
+  } catch (err) {
+    res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
+  }
+});
+
+app.post("/api/glatask/tab-cues/read", requireGlaTaskRequest, async (req, res) => {
+  try {
+    const updated = await glaTaskCore.markTabEventsSeen(supabase, req.user.id, req.body?.section, req.glaTaskPerf);
     res.json({ success: true, data: { updated } });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.post("/api/glatask/notifications/read", requireAuth, async (req, res) => {
+app.get("/api/glatask/task-badges", requireGlaTaskRequest, async (req, res) => {
   try {
+    res.json({ success: true, data: await glaTaskCore.taskBadges(supabase, req.user.id, new Date(), req.glaTaskPerf) });
+  } catch (err) {
+    res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
+  }
+});
+
+app.post("/api/glatask/task-badges/read", requireGlaTaskRequest, async (req, res) => {
+  try {
+    const updated = await glaTaskCore.markTaskBadgeNotificationsSeen(supabase, req.user.id, req.body?.notification_ids);
+    res.json({ success: true, data: { updated } });
+  } catch (err) {
+    res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
+  }
+});
+
+app.post("/api/glatask/notifications/read", requireGlaTaskRequest, async (req, res) => {
+  try {
+    const operationStarted = req.glaTaskPerf ? process.hrtime.bigint() : null;
+    if (operationStarted !== null) {
+      req.glaTaskPerf.operationStartedOffsetMs = Number(operationStarted - req.glaTaskPerf.started) / 1e6;
+      req.glaTaskPerf.operationAttempts = 1;
+    }
     const updated = await glaTaskCore.markNotificationsRead(supabase, req.user.id, req.body?.notification_ids);
+    if (operationStarted !== null) { req.glaTaskPerf.operationMs = Number(process.hrtime.bigint() - operationStarted) / 1e6; req.glaTaskPerf.operationOutcome = "success"; }
+    if (req.glaTaskPerf) req.glaTaskPerf.outcome = "success";
     res.json({ success: true, data: { updated } });
   } catch (err) {
+    if (req.glaTaskPerf) {
+      if (req.glaTaskPerf.operationStartedOffsetMs !== null) {
+        req.glaTaskPerf.operationMs = Number(process.hrtime.bigint() - req.glaTaskPerf.started) / 1e6 - req.glaTaskPerf.operationStartedOffsetMs;
+        req.glaTaskPerf.operationOutcome = `error_${err?.code || err?.status || "unknown"}`;
+      }
+      req.glaTaskPerf.outcome = `error_${err?.code || err?.status || "unknown"}`;
+    }
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.get("/api/glatask/tasks/:id", requireAuth, async (req, res) => {
+app.get("/api/glatask/tasks/:id", requireGlaTaskRequest, async (req, res) => {
   try {
-    res.json({ success: true, data: await glaTaskCore.taskDetail(supabase, req.user.id, req.params.id) });
+    const task = await glaTaskCore.taskDetail(supabase, req.user.id, req.params.id, req.glaTaskUser);
+    for (const submission of task.submissions || []) {
+      if (!submission.attachment_path) continue;
+      const { data, error } = await supabase.storage.from("gla-task-attachments").createSignedUrl(submission.attachment_path, 300, { download: submission.attachment_name || true });
+      if (error) throw error;
+      submission.attachment_url = data?.signedUrl || null;
+      delete submission.attachment_path;
+    }
+    res.json({ success: true, data: task });
   } catch (err) {
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.post("/api/glatask/tasks", requireAuth, async (req, res) => {
+app.post("/api/glatask/tasks", requireGlaTaskRequest, async (req, res) => {
   try {
     const body = req.body || {};
-    if (!glaTaskCore.isHttpUrl(body.task_link)) return res.status(400).json({ success: false, error: "Task link must be an HTTP or HTTPS URL" });
+    if (body.task_link && !glaTaskCore.isHttpUrl(body.task_link)) return res.status(400).json({ success: false, error: "Task link must be an HTTP or HTTPS URL" });
+    const rpcStartedAt = req.glaTaskPerf ? process.hrtime.bigint() : null;
+    if (rpcStartedAt !== null) {
+      req.glaTaskPerf.operationStartedOffsetMs = Number(rpcStartedAt - req.glaTaskPerf.started) / 1e6;
+      req.glaTaskPerf.operationAttempts = 1;
+    }
     const data = await glaTaskCore.write(supabase, req.user.id, "create", {
       creation_request_id: body.creation_request_id,
       assigned_to: body.assigned_to,
       approver_id: body.approver_id,
+      reason: body.reason,
       category: body.category,
       task_name: body.task_name,
       task_link: body.task_link,
       submission_deadline: body.submission_deadline,
       time_needed_minutes: body.time_needed_minutes
     });
+    if (rpcStartedAt !== null) { req.glaTaskPerf.operationMs = Number(process.hrtime.bigint() - rpcStartedAt) / 1e6; req.glaTaskPerf.operationOutcome = "success"; }
+    if (req.glaTaskPerf) req.glaTaskPerf.outcome = "success";
     const task = data?.task || data;
     for (const userId of new Set([task?.assigned_to, task?.approver_id].filter(id => id && id !== req.user.id))) {
       emitToUser(userId, "glatask:update", { taskId: task.id, action: "assigned" });
     }
     res.status(201).json({ success: true, data });
   } catch (err) {
+    if (req.glaTaskPerf) {
+      if (req.glaTaskPerf.operationStartedOffsetMs !== null && req.glaTaskPerf.operationMs === null) {
+        req.glaTaskPerf.operationMs = Math.max(0, Number(process.hrtime.bigint() - req.glaTaskPerf.started) / 1e6 - req.glaTaskPerf.operationStartedOffsetMs);
+        req.glaTaskPerf.operationOutcome = `error_${err?.code || err?.status || "unknown"}`;
+      }
+      req.glaTaskPerf.outcome = `error_${err?.code || err?.status || "unknown"}`;
+    }
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.post("/api/glatask/tasks/:id/actions", requireAuth, async (req, res) => {
-  const allowedActions = new Set(["start", "resume", "pause", "stop_for_submission", "submit", "approve", "request_changes", "override_review", "update_planning", "reassign", "cancel", "reopen", "delegate_approval", "comment", "request_change", "request_cancel", "correct_session"]);
+const glaTaskProofUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 1, fileSize: 2 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    const extension = path.extname(file.originalname || "").toLowerCase();
+    if (![".pdf", ".docx", ".xlsx", ".csv", ".txt"].includes(extension)) return callback(new Error("Proof file must be PDF, DOCX, XLSX, CSV or TXT"));
+    callback(null, true);
+  }
+});
+
+app.post("/api/glatask/tasks/:id/submission-attachment", requireGlaTaskRequest, (req, res) => {
+  glaTaskProofUpload.single("file")(req, res, async uploadError => {
+    if (uploadError) return res.status(400).json({ success: false, error: uploadError.code === "LIMIT_FILE_SIZE" ? "Proof file must be 2 MB or smaller" : uploadError.message || "Proof upload failed" });
+    try {
+      const task = await glaTaskCore.taskDetail(supabase, req.user.id, req.params.id, req.glaTaskUser);
+      if (task.assigned_to !== req.user.id || task.status !== "in_progress") return res.status(403).json({ success: false, error: "Only the assigned worker can attach proof to active work" });
+      if (!req.file || req.file.size < 1) return res.status(400).json({ success: false, error: "Choose a non-empty proof file" });
+      const ext = path.extname(req.file.originalname).toLowerCase();
+      const allowedMime = { ".pdf": "application/pdf", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".csv": "text/csv", ".txt": "text/plain" };
+      const objectPath = `${req.params.id}/${req.user.id}/${crypto.randomUUID()}${ext}`;
+      const { error } = await supabase.storage.from("gla-task-attachments").upload(objectPath, req.file.buffer, { contentType: allowedMime[ext], upsert: false });
+      if (error) throw error;
+      res.status(201).json({ success: true, data: { attachment_path: objectPath, attachment_name: path.basename(req.file.originalname).slice(0, 240), attachment_content_type: allowedMime[ext], attachment_size: req.file.size } });
+    } catch (err) {
+      res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
+    }
+  });
+});
+
+app.post("/api/glatask/tasks/:id/actions", requireGlaTaskRequest, async (req, res) => {
+  const allowedActions = new Set(["start", "stop_for_submission", "submit", "approve", "request_changes", "update_planning", "reassign", "cancel", "delegate_approval", "comment", "correct_session"]);
   const action = String(req.body?.action || "");
   if (!allowedActions.has(action)) return res.status(400).json({ success: false, error: "Unsupported task action" });
+  if (req.glaTaskPerf) req.glaTaskPerf.action = action;
   try {
     const body = req.body || {};
-    if (["submit"].includes(action) && !glaTaskCore.isHttpUrl(body.execution_link, true)) return res.status(400).json({ success: false, error: "Execution Link must be a valid HTTP or HTTPS URL" });
+    if (action === "submit") {
+      const links = Array.isArray(body.proof_links) ? body.proof_links : (body.execution_link ? [body.execution_link] : []);
+      if (links.length > 5 || links.some(link => !glaTaskCore.isHttpUrl(link, true))) return res.status(400).json({ success: false, error: "Provide up to five valid HTTP or HTTPS proof links" });
+      if (String(body.proof_text || "").length > 80) return res.status(400).json({ success: false, error: "Proof text must be 80 characters or fewer" });
+      if ((String(body.proof_text || "").trim() && links.length) || (String(body.proof_text || "").trim() && body.attachment_path) || (links.length && body.attachment_path)) return res.status(400).json({ success: false, error: "Choose one proof format: text, links, or one file" });
+      body.proof_links = links;
+      body.execution_link = links[0] || null;
+    }
     if (action === "update_planning" && body.task_link && !glaTaskCore.isHttpUrl(body.task_link)) return res.status(400).json({ success: false, error: "Task link must be an HTTP or HTTPS URL" });
-    const data = await glaTaskCore.write(supabase, req.user.id, action, { ...body, task_id: req.params.id });
+    const operationStarted = req.glaTaskPerf ? process.hrtime.bigint() : null;
+    if (operationStarted !== null) {
+      req.glaTaskPerf.operationName = "task_action_rpc";
+      req.glaTaskPerf.operationStartedOffsetMs = Number(operationStarted - req.glaTaskPerf.started) / 1e6;
+      req.glaTaskPerf.operationAttempts = 1;
+    }
+    let data;
+    try {
+      data = await glaTaskCore.write(supabase, req.user.id, action, { ...body, task_id: req.params.id });
+      if (operationStarted !== null) {
+        req.glaTaskPerf.operationMs = Number(process.hrtime.bigint() - operationStarted) / 1e6;
+        req.glaTaskPerf.operationOutcome = "success";
+      }
+    } catch (error) {
+      if (operationStarted !== null) {
+        req.glaTaskPerf.operationMs = Number(process.hrtime.bigint() - operationStarted) / 1e6;
+        req.glaTaskPerf.operationOutcome = `error_${error?.code || error?.status || "unknown"}`;
+      }
+      throw error;
+    }
+    if (req.glaTaskPerf) req.glaTaskPerf.outcome = "success";
     const task = data?.task || data;
     for (const userId of new Set([task?.assigned_to, task?.task_giver_id, task?.approver_id])) {
       if (userId && userId !== req.user.id) emitToUser(userId, "glatask:update", { taskId: task.id, action });
     }
     res.json({ success: true, data });
   } catch (err) {
+    if (req.glaTaskPerf) req.glaTaskPerf.outcome = `error_${err?.code || err?.status || "unknown"}`;
     res.status(glaTaskHttpStatus(err)).json({ success: false, error: glaTaskErrorMessage(err) });
   }
 });
 
-app.post("/api/glatask/admin/config", requireAuth, async (req, res) => {
+app.post("/api/glatask/admin/config", requireGlaTaskRequest, async (req, res) => {
   const action = String(req.body?.action || "");
-  if (!["set_user_role", "upsert_membership", "deactivate_membership"].includes(action)) return res.status(400).json({ success: false, error: "Unsupported GlaTask configuration action" });
+  if (!["set_user_role", "revoke_user_role", "upsert_membership", "deactivate_membership"].includes(action)) return res.status(400).json({ success: false, error: "Unsupported GlaTask configuration action" });
   try {
     const { data, error } = await supabase.rpc("gla_task_admin_config", { p_actor_id: req.user.id, p_action: action, p_payload: req.body?.payload || {} });
     if (error) throw error;
@@ -1626,6 +1969,23 @@ function requirePageFounderDashboardAccess(req, res, next) {
   return next();
 }
 
+async function requireGlaTaskPageAuth(req, res, next) {
+  try {
+    const token = req.cookies?.[AUTH_COOKIE_NAME];
+    if (!token) return res.redirect("/login.html");
+    const decoded = jwt.verify(token, getJwtSecret());
+    const employee = await loadGlaTaskEmployeeById(decoded.id);
+    if (!employee) return res.redirect("/login.html");
+    req.employeeRow = employee;
+    req.user = safeUser(employee);
+    req.glaTaskUser = await glaTaskCore.getUser(supabase, decoded.id, employee);
+    return next();
+  } catch (error) {
+    if (error?.status === 403 || error?.status === 401) return res.status(403).send("GlaTask access must be granted by an Admin.");
+    return res.status(glaTaskHttpStatus(error)).send(glaTaskErrorMessage(error));
+  }
+}
+
 app.get("/login.html", sendFrontendFile("login.html"));
 
 app.get("/index.html", requirePageAuth, sendFrontendFile("index.html"));
@@ -1648,7 +2008,7 @@ app.get("/founder-dashboard.html", requirePageAuth, requirePageFounderDashboardA
 
 app.get("/users.html", requirePageAuth, sendFrontendFile("users.html"));
 
-app.get("/glatask.html", requirePageAuth, sendFrontendFile("glatask.html"));
+app.get("/glatask.html", requireGlaTaskPageAuth, sendFrontendFile("glatask.html"));
 
 // Case-insensitive filesystems or encoded paths must not bypass page auth in static serving.
 const protectedPagePermissions = new Map([

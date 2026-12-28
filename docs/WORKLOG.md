@@ -1,3 +1,9 @@
+## 2026-12-28 - Update GlaTask on Glatask-Updated
+- What: Imported GlaTask from b90ff54 while retaining Socket.IO task updates and keeping the scheduled reminder sweep disabled. No live SQL was applied.
+- Files: frontend/glatask.html, backend/server.js, backend/services/authCore.js, backend/services/glaTaskCore.js, GlaTask SQL, tests, fonts and documentation.
+- Verification: 142 of 144 focused checks passed. Two isolated PGlite workflow tests failed on the rule that blocks task changes after work starts. Resolve the expected behavior before database rollout.
+- Commit(s): This commit updates GlaTask workflows, badges and workload views.
+
 ﻿## 2026-12-27 - Continue Ralph job 111 release verification
 - What: Added the normalized Creator work archive API and legacy DELETE 410 response, corrected stale API fixtures and retired-route assertions, and verified live synthetic Founder decision locking/counter behavior plus installment over-balance rejection. Creator Spend/History parity matched across 153 handles and 221 records; four Playwright smoke checks now pass, with authenticated acceptance blocked by missing saved session state.
 - Files: `backend/server.js`, `backend/services/influencerCore.js`, `backend/scripts/audit-creator-history-spend.js`, `backend/test/influencerApi.test.js`, `backend/test/influencerAdRightsApi.test.js`, `backend/test/playwright/portal.smoke.spec.js`, `.ralph/job-20261226-121122-111/STATE.md`, `.ralph/job-20261226-121122-111/TEST_MANIFEST.json`, `.ralph/job-20261226-121122-111/PROGRESS.md`, `.ralph/job-20261226-121122-111/DECISIONS.md`, `docs/creator-followups/29-CREATOR-QUOTATION-UPGRADE.md`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
