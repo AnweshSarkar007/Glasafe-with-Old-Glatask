@@ -67,13 +67,6 @@ async function openPage({ saveFails = false, profileLoadFails = false, legacyPro
       splitProfiles.unshift(profile);
       return { ok: true, status: 201, text: async () => JSON.stringify({ success: true, data: profile }) };
     }
-    if (/^\/api\/creator-profiles\/[^/]+\/accounts$/.test(url) && options?.method === "POST") {
-      const profileId = url.split("/")[3];
-      const profile = splitProfiles.find(item => String(item.id) === String(profileId));
-      const account = { id: `account-${JSON.parse(options.body).instagram_username}`, creator_profile_id: profileId, instagram_username: JSON.parse(options.body).instagram_username, is_primary: false };
-      if (profile) profile.instagram_accounts = [...(profile.instagram_accounts || []), account];
-      return { ok: true, status: 201, text: async () => JSON.stringify({ success: true, data: account }) };
-    }
     const legacyProfileMatch = url.match(/^\/api\/creator-profiles\/by-legacy-influencer\/([^/?]+)$/);
     if (legacyProfileMatch && !options?.method) {
       const profileId = legacyProfileIds[decodeURIComponent(legacyProfileMatch[1])];
@@ -782,7 +775,7 @@ test("Work List first-use controls have accessible names and announce list statu
 test("Work List saves a brief before creator assignment and keeps the creator fixed afterward", async () => {
   const creator = {
     id: "brief-first-creator", name: "Selected Creator", instagram_username: "selected_creator", creator_team: "SOCIAL",
-    instagram_accounts: [{ id: "selected-account", instagram_username: "selected_creator", is_primary: true }]
+    location: "Bengaluru"
   };
   const { window, calls, close } = await openPage({ splitProfiles: [creator] });
   try {
@@ -1053,7 +1046,7 @@ test("Creator edit deep links open the normalized profile without loading the hi
     initialHash: "?edit=profile-query-edit",
     splitProfiles: [{
       id: "profile-query-edit", name: "Deep Link Creator", instagram_username: "deep_link_creator",
-      instagram_accounts: [{ id: "account-query-edit", instagram_username: "deep_link_creator", is_primary: true }],
+      location: "Bengaluru",
       works: [], content_categories: [], archived_at: null, merged_into_creator_profile_id: null
     }]
   });
@@ -1248,11 +1241,11 @@ test("Creator List exports the filtered creator profiles as escaped CSV", async 
   const { window, close } = await openPage({ creatorListInitiallyOpen: true, initialCreators: [
     {
       id: "csv-match", name: 'Aanya, "Prime"', instagram_username: "aanya_prime", instagram_profile_url: "https://instagram.com/aanya_prime",
-      contact_number: "+91 98765 43210", email: "aanya@example.com", city: "Bengaluru", content_categories: ["Food", "Family & Parenting"],
+      contact_number: "+91 98765 43210", email: "aanya@example.com", location: "Bengaluru", content_categories: ["Food", "Family & Parenting"],
       content_language: "English", previously_worked: true, assigned_team_member_name: "Sam", creator_team: "MARKETING",
-      followers_count: "1500", audience_location: "India\nSouth", approach_completed: true
+      followers_count: "1500", approach_completed: true
     },
-    { id: "csv-match-repeat", name: 'Aanya, "Prime"', instagram_username: "aanya_prime", email: "updated@example.com", audience_location: "India\nSouth", creator_team: "MARKETING", created_at: "2026-11-04T10:00:00Z" },
+    { id: "csv-match-repeat", name: 'Aanya, "Prime"', instagram_username: "aanya_prime", email: "updated@example.com", location: "Bengaluru", creator_team: "MARKETING", created_at: "2026-11-04T10:00:00Z" },
     { id: "csv-hidden", name: "Hidden creator", instagram_username: "hidden_creator", creator_team: "SOCIAL", approach_completed: true, negotiation_completed: true }
   ] });
   try {
@@ -1273,7 +1266,7 @@ test("Creator List exports the filtered creator profiles as escaped CSV", async 
     assert.match(csv, /"Aanya, ""Prime""",@aanya_prime/);
     assert.match(csv, /updated@example\.com/);
     assert.equal((csv.match(/@aanya_prime/g) || []).length, 1);
-    assert.match(csv, /"India\nSouth"/);
+    assert.match(csv, /Bengaluru/);
     assert.doesNotMatch(csv, /Hidden creator/);
   } finally { close(); }
 });
@@ -1329,18 +1322,20 @@ test("creator page exposes the agreed profile and initial follow-up fields in an
     doc.getElementById("addCreatorFromListBtn").click();
     assert.equal(doc.getElementById("creatorDialog").hidden, false);
     for (const id of [
-      "name", "instagramProfileUrl", "contactNumber", "email", "city",
+      "name", "instagramProfileUrl", "contactNumber", "email", "location",
       "contentCategories", "contentLanguage", "previouslyWorked", "foundByEmployeeId",
-      "followersCount", "audienceLocation",
+      "followersCount",
       "topicDiscussed", "quotedPrice", "discussionNotes", "contactedAt", "nextFollowupAt", "followupStatus"
     ]) assert.ok(doc.getElementById(id), `Missing ${id}`);
     assert.ok(doc.getElementById("instagramUsername"));
     assert.equal(doc.getElementById("name").required, false, "the reusable creator display name is optional");
-    assert.ok(doc.getElementById("additionalInstagramUsernames"), "additional Instagram accounts can be linked to the same creator");
+    assert.equal(doc.getElementById("additionalInstagramUsernames"), null, "each creator has one Instagram identity");
+    assert.equal(doc.getElementById("managerContactNumber"), null);
+    assert.equal(doc.getElementById("managerEmail"), null);
     assert.equal(doc.querySelectorAll("#creatorDialog [data-creator-team]").length, 0, "team is selected per work, not on the reusable creator profile");
     assert.equal(doc.getElementById("highestReelViews"), null, "highest reel views is no longer part of the creator form");
-    assert.equal(doc.getElementById("audienceLocation").closest(".creator-field").hidden, false);
-    assert.equal(doc.getElementById("audienceLocation").required, false, "audience location is optional");
+    assert.equal(doc.getElementById("location").closest(".creator-field").hidden, false);
+    assert.equal(doc.getElementById("location").required, false, "creator Location is optional");
     assert.equal(doc.getElementById("creatorFollowupSection").hidden, true);
     assert.ok(doc.getElementById("saveCreatorBtn"));
     assert.match(doc.body.textContent, /save/i);
@@ -1527,7 +1522,7 @@ test("Creator View Access searches normalized profiles and allows only matching-
     assert.doesNotMatch(body.textContent, /Bhumi/);
     assert.equal(body.querySelector("td button[title='Edit creator profile']"), null);
     const aanyaRow = [...body.querySelectorAll("tr")].find(row => row.cells[0]?.textContent.includes("Aanya"));
-    assert.equal(aanyaRow.cells[2].textContent, "Not provided", "missing city text stays readable");
+    assert.equal(aanyaRow.cells[2].textContent, "Not provided", "missing Location text stays readable");
     assert.equal(doc.getElementById("closeCreatorBtn").textContent, "×", "profile close control renders a clear X");
     assert.equal([...body.querySelectorAll("button")].some(button => button.textContent === "Archive creator"), false);
     const mergeButton = [...body.querySelectorAll("button")].find(button => button.textContent === "Merge");
@@ -1981,8 +1976,8 @@ test("Founder counter form edits and submits a complete structured quotation", a
     id: "approval-commercial-review", request_kind: "PRICE", status: "pending",
     creator: {
       id: "creator-commercial-review", name: "Review Creator", instagram_username: "profile_handle",
-      content_categories: ["Lifestyle"], content_language: "Hindi", city: "Mumbai", followers_count: 120000,
-      highest_reel_views: 900000, audience_location: "Mumbai", ads_running_currently: true,
+      content_categories: ["Lifestyle"], content_language: "Hindi", location: "Mumbai", followers_count: 120000,
+      highest_reel_views: 900000, ads_running_currently: true,
       previously_worked: true, relationship_status: "previously_worked", total_amount_spent: "48000", updated_at: "2026-12-20T00:00:00Z"
     },
     work: {
@@ -2314,7 +2309,7 @@ test("explicitly saved Approach and Execution drafts survive a fresh page load",
 });
 
 test("Approach editor shows work-linked creator metrics and saves structured mixed quotation terms", async () => {
-  const creator = { id: "creator-commercial-approach", approach_creator_work_id: "work-commercial-approach", name: "Commercial creator", instagram_username: "profile_account", creator_account: { instagram_username: "campaign_account", instagram_profile_url: "https://www.instagram.com/campaign_account/", followers_count: 245000 }, followers_count: 240000, highest_reel_views: 2800000, audience_location: "Mumbai, Delhi", ads_running_currently: true, content_categories: ["Lifestyle", "Family"], content_language: "Hindi", city: "Mumbai", total_amount_spent: "48000.00", updated_at: "2026-12-25T12:00:00Z", approach_completed: false };
+  const creator = { id: "creator-commercial-approach", approach_creator_work_id: "work-commercial-approach", name: "Commercial creator", instagram_username: "profile_account", creator_account: { instagram_username: "campaign_account", instagram_profile_url: "https://www.instagram.com/campaign_account/", followers_count: 245000 }, followers_count: 240000, highest_reel_views: 2800000, location: "Mumbai", ads_running_currently: true, content_categories: ["Lifestyle", "Family"], content_language: "Hindi", total_amount_spent: "48000.00", updated_at: "2026-12-25T12:00:00Z", approach_completed: false };
   const draftStore = {};
   const { window, close } = await openPage({ initialCreators: [creator], creatorListInitiallyOpen: true, creatorApproachAccess: true, draftStore });
   try {
@@ -2326,7 +2321,7 @@ test("Approach editor shows work-linked creator metrics and saves structured mix
     assert.equal(metrics.querySelector(".creator-metrics-identity a").href, "https://www.instagram.com/campaign_account/");
     assert.match(metrics.textContent, /@campaign_account/);
     assert.match(metrics.textContent, /245000/);
-    assert.match(metrics.textContent, /Mumbai, Delhi/);
+    assert.match(metrics.textContent, /Mumbai/);
     assert.match(metrics.textContent, /Profile updated/);
     doc.getElementById("approachCollaborationType").value = "COLLAB";
     doc.getElementById("approachVideoQuantity").value = "2";
@@ -2823,7 +2818,7 @@ test("Save Creator sends the reusable profile and then reloads the profile list"
   } finally { close(); }
 });
 
-test("Save Creator accepts a blank display name and links additional Instagram accounts", async () => {
+test("Save Creator accepts a blank display name and saves one Instagram identity", async () => {
   const { window, calls, close } = await openPage();
   try {
     const doc = window.document;
@@ -2832,14 +2827,13 @@ test("Save Creator accepts a blank display name and links additional Instagram a
     fillRequiredCreatorFields(doc, "aanya");
     doc.getElementById("followersCount").value = "100";
     doc.getElementById("previouslyWorked").value = "false";
-    doc.getElementById("additionalInstagramUsernames").value = "aanya.performance\n@aanya.social";
     doc.getElementById("saveCreatorBtn").click();
     await new Promise(resolve => setImmediate(resolve));
     await new Promise(resolve => setImmediate(resolve));
-    const accountWrites = calls.filter(call => /\/accounts$/.test(call.url) && call.options?.method === "POST");
-    assert.deepEqual(accountWrites.map(call => JSON.parse(call.options.body).instagram_username), ["aanya.performance", "aanya.social"]);
     const profileWrite = calls.find(call => call.url === "/api/creator-profiles" && call.options?.method === "POST");
     assert.equal(JSON.parse(profileWrite.options.body).name, "");
+    assert.equal(JSON.parse(profileWrite.options.body).instagram_username, "aanya");
+    assert.equal(calls.some(call => /\/accounts(?:\/|$)/.test(call.url)), false);
   } finally { close(); }
 });
 
@@ -2853,8 +2847,8 @@ test("editing a legacy-shaped Creator List row resolves and saves through the no
   const profile = {
     id: "profile-aanya", name: "Aanya", instagram_username: "aanya",
     instagram_profile_url: "https://www.instagram.com/aanya/", contact_number: "+91 98765 43210",
-    email: "creator@example.com", content_categories: ["Lifestyle"], content_language: "English",
-    previously_worked: true, followers_count: "1500", instagram_accounts: []
+    email: "creator@example.com", location: "Bengaluru", content_categories: ["Lifestyle"], content_language: "English",
+    previously_worked: true, followers_count: "1500"
   };
   const { window, calls, close } = await openPage({
     creatorListInitiallyOpen: true, initialCreators: [legacy], splitProfiles: [profile],
@@ -3715,90 +3709,6 @@ test("legacy work approved and accepted by Founder can start an additional AD Ri
   } finally { close(); }
 });
 
-test("AD Rights invoice set permits pre-approval replacement and freezes the batch on approval", async () => {
-  const creator = { id: "creator-rights-invoice-flow", name: "Rights Invoice Creator", instagram_username: "rights_invoice_creator" };
-  const work = {
-    id: "work-rights-invoice-flow", creator_profile_id: creator.id, creator, title: "Rights invoice sequence",
-    work_status: "approach_complete", accepted_offer_id: "offer-rights-invoice-flow", founder_decision: "approved"
-  };
-  const rightsPurchaseLifecycle = { work, purchases: [] };
-  const { window, calls, close } = await openPage({ splitProfiles: [creator], workDirectory: [work], workDetails: { [work.id]: work }, rightsPurchaseLifecycle });
-  try {
-    const doc = window.document;
-    window.confirm = () => true;
-    doc.getElementById("createWorkTabBtn").click();
-    for (let attempt = 0; attempt < 30 && !doc.getElementById("creatorWorkListBody").textContent.includes(work.title); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    [...doc.querySelectorAll("#creatorWorkListBody button")].find(button => button.textContent === "View details").click();
-    for (let attempt = 0; attempt < 40 && !doc.querySelector("[data-creator-rights-purchases]"); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    const paymentsStage = doc.querySelector('#creatorHistoryDialogBody details[data-lazy-work-section="Payments and amount remaining"]');
-    if (paymentsStage && !paymentsStage.open) paymentsStage.querySelector("summary").click();
-    for (let attempt = 0; attempt < 40 && !doc.querySelector('[aria-label="AD Rights monthly rate"]'); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-
-    doc.querySelector('[aria-label="AD Rights monthly rate"]').value = "7000";
-    doc.querySelector('[aria-label="AD Rights duration in whole months"]').value = "1";
-    doc.querySelector('[aria-label="AD Rights execution link"]').value = "https://example.com/rights-flow";
-    doc.querySelector('[data-creator-rights-purchases] button').click();
-    for (let attempt = 0; attempt < 40 && rightsPurchaseLifecycle.purchases.length !== 1; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    const purchaseId = rightsPurchaseLifecycle.purchases[0].id;
-    assert.equal(rightsPurchaseLifecycle.purchases[0].status, "draft");
-    assert.equal(rightsPurchaseLifecycle.purchases[0].invoice_files.length, 0);
-
-    for (let attempt = 0; attempt < 40 && !doc.querySelector("[data-creator-rights-purchases] .creator-payable-item"); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    const draftCard = doc.querySelector("[data-creator-rights-purchases] .creator-payable-item");
-    [...draftCard.querySelectorAll("button")].find(button => button.textContent === "Submit for Founder approval").click();
-    for (let attempt = 0; attempt < 40 && rightsPurchaseLifecycle.purchases[0].status !== "pending"; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(rightsPurchaseLifecycle.purchases[0].status, "pending", "draft submits without requiring an invoice");
-    let pendingCard = doc.querySelector("[data-creator-rights-purchases] .creator-payable-item");
-    assert.ok(pendingCard.querySelector('[aria-label="Attach AD Rights invoice files"]'));
-    assert.ok([...pendingCard.querySelectorAll("button")].some(button => button.textContent === "Delete invoice") === false, "no delete action appears before an invoice exists");
-
-    const attachInvoice = async (names) => {
-      const fileNames = Array.isArray(names) ? names : [names];
-      const card = doc.querySelector("[data-creator-rights-purchases] .creator-payable-item");
-      const input = card.querySelector('[aria-label="Attach AD Rights invoice files"]');
-      assert.ok(input, `${rightsPurchaseLifecycle.purchases[0].status} rights purchase exposes the invoice upload control`);
-      const expectedCount = rightsPurchaseLifecycle.purchases[0].invoice_files.filter(invoice => !invoice.deleted_at).length + fileNames.length;
-      const files = fileNames.map(name => new window.File(["invoice"], name, { type: "application/pdf" }));
-      Object.defineProperty(input, "files", { configurable: true, value: files });
-      input.dispatchEvent(new window.Event("change", { bubbles: true }));
-      for (let attempt = 0; attempt < 40 && rightsPurchaseLifecycle.purchases[0].invoice_files.filter(invoice => !invoice.deleted_at).length < expectedCount; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-      assert.ok(fileNames.every(name => rightsPurchaseLifecycle.purchases[0].invoice_files.some(invoice => invoice.file_name === name && !invoice.deleted_at)));
-      for (let attempt = 0; attempt < 40 && !fileNames.every(name => doc.querySelector("[data-creator-rights-purchases]")?.textContent.includes(name)); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-      assert.ok(fileNames.every(name => doc.querySelector("[data-creator-rights-purchases]")?.textContent.includes(name)),
-        `invoice files did not render; calls=${JSON.stringify(calls.filter(call => call.url.includes("rights-purchases")))}`);
-      return doc.querySelector("[data-creator-rights-purchases] .creator-payable-item");
-    };
-
-    pendingCard = await attachInvoice("pending.pdf");
-    assert.ok([...pendingCard.querySelectorAll("button")].some(button => button.textContent === "Delete invoice"), "Founder can remove a pre-approval invoice");
-    assert.equal(pendingCard.querySelector('[aria-label="Attach AD Rights invoice files"]'), null, "an attached set hides further uploads");
-    [...pendingCard.querySelectorAll("button")].find(button => button.textContent === "Delete invoice").click();
-    for (let attempt = 0; attempt < 40 && rightsPurchaseLifecycle.purchases[0].invoice_files.some(invoice => !invoice.deleted_at); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    for (let attempt = 0; attempt < 40 && !doc.querySelector('[aria-label="Attach AD Rights invoice files"]'); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    pendingCard = doc.querySelector("[data-creator-rights-purchases] .creator-payable-item");
-    assert.ok(pendingCard.querySelector('[aria-label="Attach AD Rights invoice files"]'), "Founder deletion reopens the handler's replacement upload");
-    pendingCard = await attachInvoice(["replacement-a.pdf", "replacement-b.pdf"]);
-    assert.equal(pendingCard.querySelector('[aria-label="Attach AD Rights invoice files"]'), null,
-      `upload visibility after replacement; files=${JSON.stringify(rightsPurchaseLifecycle.purchases[0].invoice_files)}; card=${pendingCard.textContent}; calls=${JSON.stringify(calls.filter(call => call.url.includes("rights-purchases") && call.options?.method === "POST"))}`);
-    pendingCard = doc.querySelector("[data-creator-rights-purchases] .creator-payable-item");
-    assert.equal(pendingCard.querySelector('[aria-label="Attach AD Rights invoice files"]'), null, "one complete batch is attached before approval");
-    const approvalId = rightsPurchaseLifecycle.purchases[0].approval_request.id;
-    await window.fetch(`/api/creator-approval-requests/${approvalId}/decision`, { method: "PATCH", body: JSON.stringify({ action: "approved" }) });
-    assert.equal(rightsPurchaseLifecycle.purchases[0].status, "approved");
-
-    doc.getElementById("closeCreatorHistoryBtn").click();
-    [...doc.querySelectorAll("#creatorWorkListBody button")].find(button => button.textContent === "View details").click();
-    for (let attempt = 0; attempt < 40 && !doc.querySelector("[data-creator-rights-purchases] .creator-payable-item"); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    const approvedCard = doc.querySelector("[data-creator-rights-purchases] .creator-payable-item");
-    assert.equal(purchaseId, rightsPurchaseLifecycle.purchases[0].id);
-    assert.equal(approvedCard.querySelector('[aria-label="Attach AD Rights invoice files"]'), null, "approved purchase never exposes invoice upload");
-    assert.equal([...approvedCard.querySelectorAll("button")].some(button => button.textContent === "Delete invoice"), false, "approved invoice set is immutable and has no delete action");
-    assert.deepEqual(rightsPurchaseLifecycle.purchases[0].invoice_files.filter(invoice => !invoice.deleted_at).map(invoice => invoice.file_name), ["replacement-a.pdf", "replacement-b.pdf"]);
-    assert.ok(calls.some(call => call.url === `/api/creator-rights-purchases/${purchaseId}/submit` && call.options?.method === "POST"));
-    assert.equal(calls.filter(call => call.url === `/api/creator-rights-purchases/${purchaseId}/invoices` && call.options?.method === "POST").length, 2);
-  } finally { close(); }
-});
-
 test("Work List keeps an inactive handler visible as an unavailable current assignment", async () => {
   const { window, close } = await openPage({ workDirectory: [{
     id: "inactive-handler-work", title: "Open work", work_status: "approach_complete",
@@ -3830,11 +3740,10 @@ test("Work List details show full creator history while highlighting the selecte
     instagram_profile_url: "https://www.instagram.com/dummy/",
     followers_count: 1000,
     highest_reel_views: 25000,
-    audience_location: "Mumbai, Pune",
+    location: "Mumbai",
     ads_running_currently: true,
     content_categories: ["Lifestyle", "Family"],
     content_language: "Hindi",
-    city: "Mumbai",
     previously_worked: true,
     total_amount_spent: "48000.00",
     updated_at: "2026-12-25T12:00:00.000Z",

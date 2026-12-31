@@ -37,10 +37,6 @@ const rows = {
   creator_payable_invoice_files: {
     id: fileIds.payable, payable_id: fileIds.payable, storage_bucket: "creator-private-documents",
     storage_path: "creator-payable-invoices/invoice.pdf", file_name: "invoice.pdf", content_type: "application/pdf"
-  },
-  creator_rights_purchase_invoice_files: {
-    id: fileIds.rights, rights_purchase_id: fileIds.rights, storage_bucket: "creator-private-documents",
-    storage_path: "creator-rights-invoices/rights.pdf", file_name: "rights.pdf", content_type: "application/pdf"
   }
 };
 
@@ -131,13 +127,12 @@ async function serve(callback) {
   finally { await new Promise(resolve => server.close(resolve)); }
 }
 
-test("modern Approach, Execution, payable, and AD Rights document routes sign private files for View users", async () => {
+test("modern Approach, Execution, and payable document routes sign private files for View users", async () => {
   await serve(async base => {
     const routes = [
       [`/api/creator-works/${workId}/approach-communication/${fileIds.approach}`, "creator-approach-communication/brief.pdf"],
       [`/api/creator-works/${workId}/execution-contracts/${fileIds.execution}`, "creator-work-execution-contracts/contract.pdf"],
-      [`/api/creator-payables/${fileIds.payable}/invoices/${fileIds.payable}`, "creator-payable-invoices/invoice.pdf"],
-      [`/api/creator-rights-purchases/${fileIds.rights}/invoices/${fileIds.rights}`, "creator-rights-invoices/rights.pdf"]
+      [`/api/creator-payables/${fileIds.payable}/invoices/${fileIds.payable}`, "creator-payable-invoices/invoice.pdf"]
     ];
     signed.length = 0;
     reads.length = 0;
@@ -148,10 +143,10 @@ test("modern Approach, Execution, payable, and AD Rights document routes sign pr
       const body = await response.json();
       assert.match(body.data.url, /^https:\/\/signed\.test\//);
       assert.deepEqual(signed.at(-1), { bucket: "creator-private-documents", path, expiresIn: 300,
-        options: route.includes("/invoices/") ? { download: route.includes("creator-rights-purchases") ? "rights.pdf" : "invoice.pdf" } : undefined });
+        options: route.includes("/invoices/") ? { download: "invoice.pdf" } : undefined });
     }
     assert.deepEqual([...new Set(reads)].sort(), [
-      "creator_document_path_aliases", "creator_payable_invoice_files", "creator_rights_purchase_invoice_files",
+      "creator_document_path_aliases", "creator_payable_invoice_files",
       "creator_work_approaches", "creator_work_execution_contract_files"
     ]);
 

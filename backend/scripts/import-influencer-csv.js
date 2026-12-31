@@ -180,8 +180,6 @@ function mapRow(row, rowNumber, review) {
 
   const email = text(row.email);
   if (email && !/^\S+@\S+\.\S+$/.test(email)) throw new Error(`CSV row ${rowNumber}: invalid email`);
-  const managerEmail = text(row.manager_email);
-  if (managerEmail && !/^\S+@\S+\.\S+$/.test(managerEmail)) throw new Error(`CSV row ${rowNumber}: invalid manager_email`);
 
   const executionReview = [];
   const executionProducts = products(row.execution_products, rowNumber, executionReview);
@@ -198,9 +196,7 @@ function mapRow(row, rowNumber, review) {
     instagram_username: username,
     contact_number: text(row.contact_number),
     email,
-    manager_contact_number: text(row.manager_contact_number),
-    manager_email: managerEmail,
-    city: text(row.city),
+    location: text(row.location) || text(row.city),
     content_categories: categories(row.content_categories),
     content_language: text(row.content_language),
     previously_worked: booleanValue(row.previously_worked, "previously_worked", rowNumber, true),

@@ -178,7 +178,7 @@ Then implement only the form/list shell required for that test and re-run the sa
 2. Treat PGlite’s single connection as insufficient evidence for simultaneous finalization/quotation allocation races. Document a separately authorized multi-connection PostgreSQL verification command and leave it explicitly unperformed until an isolated database is provided.
 3. Add `docs/INFLUENCER_FOLLOWUP.md` and `docs/INFLUENCER_FOLLOWUP_SCHEMA.md`: environment setting (`INFLUENCER_WORKSPACE_ID` server-only), SQL-editor apply order, initial module-workspace/member provisioning, member roles, route list, rollback limits, and statement that no production SQL is applied by repository edits.
 4. Update `backend/.env.example` with an empty `INFLUENCER_WORKSPACE_ID=` placeholder only; never copy a real workspace ID or secret into docs/tests.
-5. Update `CLAUDE.md` and `PROJECT_BRAIN.md` only with verified module route/architecture facts. Append a dated `docs/WORKLOG.md` entry after implementation.
+5. Update `docs/architecture/ENGINEERING.md` and `docs/README.md` only with verified module route/architecture facts. Append a dated `docs/WORKLOG.md` entry after implementation.
 6. Update the existing nine shared navigation templates so the Instagram tab points to the now-real protected page and preserves its right-of-Report placement. Add a test that all protected pages include exactly one tab and that `/influencer-followup.html` is in `backend/test/sessionGuard.test.js`’s protected-page set.
 
 ## Tests / validation

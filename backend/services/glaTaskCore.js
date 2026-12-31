@@ -3,7 +3,7 @@ const MANAGER_CATEGORIES = Object.freeze([...CATEGORIES, "Founders Office"]);
 const COMPLETED_TASK_TEAMS = Object.freeze(["content", "design", "influencer_ugc", "operations", "socials", "tech"]);
 const TEAM_TASK_KEYS = new Set(COMPLETED_TASK_TEAMS);
 const GLA_TASK_ADMIN_ID = "7c78167a-0f1d-493a-abdc-d103eacfbb2d";
-const TASK_SELECT = "id,created_at,updated_at,task_giver_id,assigned_to,approver_id,assignment_membership_id,category,task_name,task_link,submission_deadline,original_deadline_at,time_needed_minutes,original_time_needed_minutes,status,submitted_at,completed_at,cancelled_at,version,legacy_review_required";
+const TASK_SELECT = "id,created_at,updated_at,task_giver_id,assigned_to,approver_id,assignment_membership_id,category,task_name,task_description,additional_links,task_link,submission_deadline,original_deadline_at,time_needed_minutes,original_time_needed_minutes,status,submitted_at,completed_at,cancelled_at,version,legacy_review_required";
 const USER_SELECT = "id,employee_name,is_active,designation,email,gla_task_role,gla_task_categories,gla_task_display_name";
 
 function isHttpUrl(value, required = false) {
@@ -589,9 +589,41 @@ async function teamOverview(supabase, userId, filters = {}, authenticatedUser = 
       time_needed_minutes: named.time_needed_minutes,
       can_open_details: viewer.gla_task_role === "ADMIN" || [row.task_giver_id, row.assigned_to, row.approver_id].includes(userId),
       task_link_private: !canSeeDetails,
-      ...(canSeeDetails ? { task_link: named.task_link } : {})
+      ...(canSeeDetails ? {
+        task_link: named.task_link,
+        task_description: named.task_description,
+        additional_links: named.additional_links || []
+      } : {})
     };
   }));
+}
+
+async function teamPage(supabase, userId, filters = {}, page = 1, authenticatedUser = null, perf = null) {
+  const viewer = await timeRead(perf, "team_tasks_user_read", () => requestUser(supabase, userId, authenticatedUser));
+  if (filters.category && !CATEGORIES.includes(filters.category)) throw Object.assign(new Error("Invalid category filter"), { status: 400 });
+  if (filters.status && !["not_started", "in_progress", "waiting_approval", "needs_changes", "completed", "cancelled"].includes(filters.status)) throw Object.assign(new Error("Invalid status filter"), { status: 400 });
+  for (const key of ["person", "giver"]) if (filters[key] && !/^[0-9a-f-]{36}$/i.test(filters[key])) throw Object.assign(new Error(`Invalid ${key} filter`), { status: 400 });
+  const assignees = Array.isArray(filters.assignees) ? [...new Set(filters.assignees.filter(id => /^[0-9a-f-]{36}$/i.test(id)))] : undefined;
+  const memberships = (await timeRead(perf, "team_tasks_memberships_read", () => getMemberships(supabase, "is_active", true)))
+    .filter(link => link.team_key !== "assign_allowlist" && CATEGORIES.includes(link.category));
+  const roster = projectRoster(viewer, memberships);
+  const visibleAssignments = new Set(roster.scopedMemberships.map(link => `${link.employee_id}:${link.category}`));
+  for (const category of roster.categories) {
+    if (viewer.gla_task_role === "MANAGER" || roster.scopedMemberships.some(link => link.employee_id === userId && link.category === category)) visibleAssignments.add(`${userId}:${category}`);
+  }
+  const pPairs = [...visibleAssignments].map(value => {
+    const split = value.lastIndexOf(":"); return { employee_id: value.slice(0, split), category: value.slice(split + 1) };
+  });
+  const rpcFilters = Object.fromEntries(Object.entries({ ...filters, ...(assignees === undefined ? {} : { assignees }) })
+    .filter(([, value]) => value !== undefined && value !== null && value !== ""));
+  const { data, error } = await timeRead(perf, "team_tasks_page_rpc", () => supabase.rpc("gla_task_team_page", {
+    p_user_id: userId, p_filters: rpcFilters, p_page: Number.isInteger(Number(page)) ? Number(page) : 1,
+    p_roster: { teamPairs: pPairs }
+  }));
+  if (error) throw error;
+  const result = data || {};
+  const rows = Array.isArray(result.data) ? result.data : [];
+  return { ...result, data: rows.map(row => ({ ...row, task_link_private: !row.can_open_details })) };
 }
 
 async function taskDetail(supabase, userId, taskId, authenticatedUser = null) {
@@ -806,6 +838,54 @@ async function workload(supabase, userId, filters = {}, authenticatedUser = null
   workloadRows.givers = giverOptions;
   if (filters.employee) workloadRows.overall_productivity_percent = overallProductivityPercent;
   return workloadRows;
+}
+
+async function workloadPage(supabase, userId, filters = {}, page = 1, authenticatedUser = null, perf = null) {
+  const user = await requestUser(supabase, userId, authenticatedUser);
+  const validStatuses = ["not_started", "in_progress", "waiting_approval", "needs_changes", "completed", "cancelled"];
+  const workloadCategories = user.gla_task_role === "ADMIN" ? MANAGER_CATEGORIES : CATEGORIES;
+  if (filters.category && !workloadCategories.includes(filters.category)) throw Object.assign(new Error("Invalid category filter"), { status: 400 });
+  if (filters.status && !validStatuses.includes(filters.status)) throw Object.assign(new Error("Invalid status filter"), { status: 400 });
+  for (const key of ["employee", "giver"]) if (filters[key] && !/^[0-9a-f-]{36}$/i.test(filters[key])) throw Object.assign(new Error(`Invalid ${key} filter`), { status: 400 });
+  const dateOnly = value => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  if ((filters.dateFrom || filters.dateTo) && (!dateOnly(filters.dateFrom) || !dateOnly(filters.dateTo)
+      || Date.parse(`${filters.dateTo}T00:00:00Z`) < Date.parse(`${filters.dateFrom}T00:00:00Z`)
+      || Date.parse(`${filters.dateTo}T00:00:00Z`) - Date.parse(`${filters.dateFrom}T00:00:00Z`) > 89 * 86400000)) {
+    throw Object.assign(new Error("Choose a valid date range of no more than 90 days"), { status: 400 });
+  }
+  const memberships = (await timeRead(perf, "workload_memberships_read", () => getMemberships(supabase, "is_active", true)))
+    .filter(row => row.team_key !== "assign_allowlist" && CATEGORIES.includes(row.category));
+  const baseRoster = projectRoster(user, memberships);
+  const visibleIds = [...baseRoster.taskVisibleIds];
+  const rosterQuery = supabase.from("employee_users").select(USER_SELECT).eq("is_active", true)
+    .in("gla_task_role", ["EMPLOYEE", "MANAGER", "ADMIN"]);
+  if (user.gla_task_role !== "ADMIN") rosterQuery.in("id", visibleIds);
+  const rosterUsers = visibleIds.length || user.gla_task_role === "ADMIN"
+    ? await timeRead(perf, "workload_roster_read", () => getRows(supabase, "employee_users", rosterQuery)) : [];
+  const roster = projectRoster(user, memberships, rosterUsers);
+  let employees = rosterUsers.filter(row => roster.employeeFilterIds.has(row.id));
+  if (filters.category) employees = employees.filter(row => roster.categoryEmployeeIds[filters.category]?.has(row.id));
+  const employeeOptions = employees.map(row => ({ id: row.id, name: displayName(row) })).sort((a, b) => a.name.localeCompare(b.name));
+  const categories = user.gla_task_role === "ADMIN" ? MANAGER_CATEGORIES : roster.categories;
+  const teamPairs = roster.functionalMemberships.filter(link =>
+    (user.gla_task_role === "MANAGER" && user.gla_task_categories.includes(link.category) && link.manager_id === userId)
+      || (user.gla_task_role === "EMPLOYEE" && roster.peerGroups.has(`${link.manager_id}:${link.category}`)))
+    .map(link => ({ employee_id: link.employee_id, category: link.category }));
+  const { data, error } = await timeRead(perf, "workload_page_rpc", () => supabase.rpc("gla_task_workload_page", {
+    p_user_id: userId,
+    p_filters: Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== undefined && value !== null && value !== "")),
+    p_page: Number.isInteger(Number(page)) ? Number(page) : 1,
+    p_roster: { visibleIds, foundersIds: [...(roster.categoryEmployeeIds["Founders Office"] || [])], teamPairs,
+      employees: employeeOptions, categories }
+  }));
+  if (error) throw error;
+  return data || { data: [], page: 1, pageSize: 15, total: 0, totalPages: 0,
+    summary: { pending_tasks: 0, pending_approvals: 0, overdue: 0, estimated_minutes: 0, recorded_seconds: 0, running_tasks: 0, running_names: [], running_timers: [], by_assignee: {} },
+    filter_options: { employees: employeeOptions, categories, givers: [] } };
 }
 
 async function approvalTaskRows(supabase, userId, user) {
@@ -1040,4 +1120,4 @@ async function emitDueReminders(supabase) {
   return Number(data) || 0;
 }
 
-module.exports = { CATEGORIES, COMPLETED_TASK_TEAMS, isHttpUrl, displayName, trackPendingRead, getUser, getContext, myTasks, assignedByMe, completedTasks, teamOverview, taskDetail, workload, approvals, approvalCount, notifications, notificationHistory, tabCues, markTabEventsSeen, markNotificationsRead, taskBadges, markTaskBadgeNotificationsSeen, emitDueReminders, write };
+module.exports = { CATEGORIES, COMPLETED_TASK_TEAMS, isHttpUrl, displayName, trackPendingRead, getUser, getContext, myTasks, assignedByMe, completedTasks, teamOverview, teamPage, taskDetail, workload, workloadPage, approvals, approvalCount, notifications, notificationHistory, tabCues, markTabEventsSeen, markNotificationsRead, taskBadges, markTaskBadgeNotificationsSeen, emitDueReminders, write };

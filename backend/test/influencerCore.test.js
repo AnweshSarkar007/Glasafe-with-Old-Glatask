@@ -1,6 +1,6 @@
 ﻿const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeProfile, normalizeCreatorAccount, addCreatorAccount, setCreatorPrimaryAccount, normalizeApproach, normalizeWorkApproach, normalizeApproachCommunicationFiles, normalizeCreatorWorkflowNegotiation, normalizeCreatorExecution, normalizePaymentAdRights, normalizeAcceptedDetails, createCreatorProfile, updateCreatorProfile, updateCreatorProfileRelationshipStatus, createCreatorWork, listCreators, listCreatorProfiles, listCreatorWorkDirectory, listCreatorFounderDecisionQueue, listCreatorApprovalRequests, listCreatorPayables, getCreatorWorkPaymentSummary, getCreatorWorkAudit, getCreator, findCreatorByInstagramUsername, getCreatorHistory, listCreatorProfileFollowups, createCreatorWorkFollowup, transitionCreatorWorkFollowup, saveCreatorWorkApproach, updateCreatorWorkflowNegotiation, confirmCreatorWorkflowNegotiation, updateCreatorPayment, updateCreatorMetrics, decideCreatorWork, decideCreatorApprovalRequest, respondToCreatorWorkOffer, markCreatorPayablePaid, recordCreatorContentUnitEvent, addCreatorContentPublication, addCreatorPayableInvoiceFiles, addCreatorRightsPurchaseInvoiceFiles, getCreatorWorkContent, reassignCreatorWork, getCreatorPaymentDocumentPath, getCreatorExecutionContractPath, getCreatorApproachCommunicationFilePath, getCreatorAdRightsInvoice, getCreatorWorkApproachCommunicationFilePath, getCreatorWorkExecutionContractPath, countCreatorPendingApprovals, creatorWorkStatus, creatorWorkIsClosed, resolveCreatorWorkUpdateState, CreatorError } = require("../services/influencerCore");
+const { normalizeProfile, normalizeApproach, normalizeWorkApproach, normalizeApproachCommunicationFiles, normalizeCreatorWorkflowNegotiation, normalizeCreatorExecution, normalizePaymentAdRights, normalizeAcceptedDetails, createCreatorProfile, updateCreatorProfile, updateCreatorProfileRelationshipStatus, createCreatorWork, listCreators, listCreatorProfiles, listCreatorWorkDirectory, listCreatorFounderDecisionQueue, listCreatorApprovalRequests, listCreatorPayables, getCreatorWorkPaymentSummary, getCreatorWorkAudit, getCreator, findCreatorByInstagramUsername, getCreatorHistory, listCreatorProfileFollowups, createCreatorWorkFollowup, transitionCreatorWorkFollowup, saveCreatorWorkApproach, updateCreatorWorkflowNegotiation, confirmCreatorWorkflowNegotiation, updateCreatorPayment, updateCreatorMetrics, decideCreatorWork, decideCreatorApprovalRequest, respondToCreatorWorkOffer, markCreatorPayablePaid, recordCreatorContentUnitEvent, addCreatorContentPublication, addCreatorPayableInvoiceFiles, getCreatorWorkContent, reassignCreatorWork, getCreatorPaymentDocumentPath, getCreatorExecutionContractPath, getCreatorApproachCommunicationFilePath, getCreatorAdRightsInvoice, getCreatorWorkApproachCommunicationFilePath, getCreatorWorkExecutionContractPath, countCreatorPendingApprovals, creatorWorkStatus, creatorWorkIsClosed, resolveCreatorWorkUpdateState, CreatorError } = require("../services/influencerCore");
 
 test("Founder approval request list can filter pending requests to one work", async () => {
   const filters = [];
@@ -230,11 +230,11 @@ test("content publications validate URL and date and map duplicate ledger confli
   assert.equal(called, true);
 });
 
-test("profile inputs are normalized to the two-table schema without accepting client-owned columns", () => {
+test("profile inputs normalize creator-only contact fields and one Location", () => {
   const profile = normalizeProfile({
     name: "  Aanya Sharma ", instagram_username: "  Aanya.Creates ", followers_count: "9007199254740993",
     previously_worked: false, content_categories: ["Beauty", " Lifestyle "],
-    manager_contact_number: " +91 91234 56789 ", manager_email: "manager@example.com",
+    contact_number: " +91 91234 56789 ", email: "creator@example.com", location: " Bengaluru ",
     assigned_team_member_id: null, id: "overridden", created_at: "yesterday"
   });
   assert.equal(profile.name, "Aanya Sharma");
@@ -242,8 +242,9 @@ test("profile inputs are normalized to the two-table schema without accepting cl
   assert.equal(profile.followers_count, "9007199254740993");
   assert.equal(profile.previously_worked, false);
   assert.equal(profile.relationship_status, "previously_worked");
-  assert.equal(profile.manager_contact_number, "+91 91234 56789");
-  assert.equal(profile.manager_email, "manager@example.com");
+  assert.equal(profile.contact_number, "+91 91234 56789");
+  assert.equal(profile.email, "creator@example.com");
+  assert.equal(profile.location, "Bengaluru");
   assert.deepEqual(profile.content_categories, ["Beauty", "Lifestyle"]);
   assert.equal("id" in profile, false);
   assert.equal("created_at" in profile, false);
@@ -275,17 +276,12 @@ test("legacy Creator relationship status writes only to the normalized profile",
   await assert.rejects(updateCreatorProfileRelationshipStatus(db, profileId, "prospect"), /Invalid creator relationship status/);
 });
 
-test("split creator identity allows a blank display name and normalizes additional Instagram accounts", () => {
+test("creator identity allows a blank display name and one normalized Instagram account", () => {
   const profile = normalizeProfile({
     instagram_username: "Aanya.Style", followers_count: "0", previously_worked: false
   }, { allowBlankName: true });
   assert.equal(profile.name, null);
   assert.equal(profile.instagram_username, "aanya.style");
-  assert.deepEqual(normalizeCreatorAccount({ instagram_username: "@Aanya.Performance" }), {
-    instagram_username: "aanya.performance",
-    instagram_profile_url: "https://www.instagram.com/aanya.performance/",
-    followers_count: null
-  });
   assert.throws(() => normalizeProfile({
     instagram_username: "aanya", followers_count: "0", previously_worked: false
   }), /Creator name is required/);
@@ -297,57 +293,6 @@ test("Instagram identity normalization unifies at-signs and valid profile URLs",
   assert.equal(normalizeProfile({ ...base, instagram_username: "https://www.instagram.com/Example/" }).instagram_username, "example");
   assert.throws(() => normalizeProfile({ ...base, instagram_username: "https://example.com/Example" }), /Instagram profile URL/);
   assert.throws(() => normalizeProfile({ ...base, instagram_username: "@" }), /Invalid Instagram username/);
-});
-
-test("adding another Instagram account keeps creator identity separate from phone numbers", async () => {
-  const profileId = "00000000-0000-4000-8000-000000000050";
-  let inserted;
-  const account = { id: "00000000-0000-4000-8000-000000000051", creator_profile_id: profileId, instagram_username: "creator.performance", is_primary: false };
-  const db = {
-    from(table) {
-      if (table === "creator_profiles") return {
-        select() { return this; }, eq() { return this; },
-        async maybeSingle() { return { data: { id: profileId }, error: null }; }
-      };
-      assert.equal(table, "creator_accounts");
-      return {
-        insert(value) { inserted = value; return this; },
-        select() { return this; },
-        async single() { return { data: account, error: null }; }
-      };
-    }
-  };
-  const saved = await addCreatorAccount(db, profileId, { instagram_username: "@Creator.Performance" });
-  assert.equal(inserted.creator_profile_id, profileId);
-  assert.equal(inserted.instagram_username, "creator.performance");
-  assert.equal(inserted.is_primary, false);
-  assert.equal(saved.id, account.id);
-});
-
-test("changing primary Instagram account updates the stable profile and retains account rows", async () => {
-  const profileId = "00000000-0000-4000-8000-000000000060";
-  const accountId = "00000000-0000-4000-8000-000000000061";
-  const account = { id: accountId, creator_profile_id: profileId, instagram_username: "creator.performance", instagram_profile_url: "https://www.instagram.com/creator.performance/", followers_count: "700" };
-  let profileUpdate;
-  const db = {
-    from(table) {
-      if (table === "creator_profiles") return {
-        update(value) { profileUpdate = value; return this; }, eq() { return this; }, select() { return this; }, in() { return this; },
-        async maybeSingle() { return { data: { id: profileId }, error: null }; },
-        then(resolve, reject) { return Promise.resolve({ data: [], error: null }).then(resolve, reject); }
-      };
-      assert.equal(table, "creator_accounts");
-      return {
-        select() { return this; }, eq() { return this; }, in() { return this; }, order() { return this; },
-        async maybeSingle() { return { data: account, error: null }; },
-        then(resolve) { return Promise.resolve({ data: [{ ...account, is_primary: true }], error: null }).then(resolve); }
-      };
-    }
-  };
-  const accounts = await setCreatorPrimaryAccount(db, profileId, accountId);
-  assert.equal(profileUpdate.instagram_username, "creator.performance");
-  assert.equal(profileUpdate.followers_count, "700");
-  assert.equal(accounts[0].is_primary, true);
 });
 
 function creatorHistoryDb(datasets, queryLog = []) {
@@ -1342,16 +1287,16 @@ test("Creator relationship summary keeps paid legacy work active until tracked c
   assert.equal(complete.data[0].active_work_count, 0);
 });
 
-test("Creator assignment options return compact names and accounts without reading work summaries", async () => {
+test("Creator assignment options return compact profile identity without account selectors or work summaries", async () => {
   const profileId = "profile-assignment-options";
   const profile = { id: profileId, name: "Compact Creator", instagram_username: "compact_creator", merged_into_creator_profile_id: null, archived_at: null, created_at: "2026-12-21T00:00:00Z" };
-  const account = { id: "account-assignment-options", creator_profile_id: profileId, instagram_username: "compact_creator_alt", is_primary: false };
-  const datasets = { creator_profiles: [profile], creator_accounts: [account], employee_users: [] };
+  const datasets = { creator_profiles: [profile], employee_users: [] };
   const db = creatorHistoryDb(datasets);
   const result = await listCreatorProfiles(db, { assignmentOptions: "1", includeArchived: "1", offset: 0, limit: 50 });
   assert.equal(result.total, 1);
   assert.equal(result.hasMore, false);
-  assert.deepEqual(result.data[0].instagram_accounts.map(row => row.id), [account.id]);
+  assert.equal(result.data[0].instagram_username, profile.instagram_username);
+  assert.equal(Object.hasOwn(result.data[0], "instagram_accounts"), false);
   assert.equal(result.data[0].name, profile.name);
   assert.equal(Object.hasOwn(result.data[0], "works"), false);
   assert.equal(Object.hasOwn(result.data[0], "relationship_status"), false);
@@ -2306,7 +2251,7 @@ test("creating a profile still rejects a handle owned by an active canonical pro
   assert.equal(inserts, 0);
 });
 
-test("profile edits and account additions reject archived or merged profiles", async () => {
+test("profile edits reject archived or merged profiles", async () => {
   for (const profile of [
     { id: "00000000-0000-4000-8000-000000000071", archived_at: "2026-12-01T00:00:00Z", merged_into_creator_profile_id: null },
     { id: "00000000-0000-4000-8000-000000000072", archived_at: null, merged_into_creator_profile_id: "canonical" }
@@ -2323,43 +2268,8 @@ test("profile edits and account additions reject archived or merged profiles", a
       }
     };
     await assert.rejects(updateCreatorProfile(db, profile.id, { instagram_username: "new_handle" }), error => error instanceof CreatorError && error.status === 409);
-    await assert.rejects(addCreatorAccount(db, profile.id, { instagram_username: "secondary_handle" }), error => error instanceof CreatorError && error.status === 409);
     assert.equal(writes, 0);
   }
-});
-
-test("account duplicate recovery ignores released historical rows and preserves current collisions", async () => {
-  const profileId = "00000000-0000-4000-8000-000000000070";
-  const currentAccount = { id: "current-account", creator_profile_id: profileId, instagram_username: "reclaimed.handle", is_primary: false, released_at: null };
-  const recoveryFilters = [];
-  const db = {
-    from(table) {
-      if (table === "creator_profiles") return {
-        select() { return this; }, eq() { return this; },
-        async maybeSingle() { return { data: { id: profileId, archived_at: null, merged_into_creator_profile_id: null }, error: null }; }
-      };
-      assert.equal(table, "creator_accounts");
-      return {
-        insert() { return this; }, select() { return this; },
-        single() { return Promise.resolve({ data: null, error: { code: "23505" } }); },
-        eq(column, value) { recoveryFilters.push({ method: "eq", column, value }); return this; },
-        is(column, value) { recoveryFilters.push({ method: "is", column, value }); return this; },
-        maybeSingle() { return Promise.resolve({ data: currentAccount, error: null }); }
-      };
-    }
-  };
-  const recovered = await addCreatorAccount(db, profileId, { instagram_username: "@Reclaimed.Handle" });
-  assert.equal(recovered.id, currentAccount.id);
-  assert.deepEqual(recoveryFilters, [
-    { method: "eq", column: "instagram_username", value: "reclaimed.handle" },
-    { method: "is", column: "released_at", value: null }
-  ]);
-
-  const otherOwner = { ...currentAccount, creator_profile_id: "other-profile" };
-  db.from = table => table === "creator_profiles"
-    ? { select() { return this; }, eq() { return this; }, async maybeSingle() { return { data: { id: profileId, archived_at: null, merged_into_creator_profile_id: null }, error: null }; } }
-    : { insert() { return this; }, select() { return this; }, single() { return Promise.resolve({ data: null, error: { code: "23505" } }); }, eq() { return this; }, is() { return this; }, async maybeSingle() { return { data: otherOwner, error: null }; } };
-  await assert.rejects(addCreatorAccount(db, profileId, { instagram_username: "reclaimed.handle" }), error => error instanceof CreatorError && error.status === 409);
 });
 
 test("Founder decisions require a pending normalized approval request", async () => {
@@ -2583,40 +2493,4 @@ test("invoice associations deduplicate identical bytes within an owner and recov
   assert.equal(raced[0].file_name, "concurrent-first.pdf");
   assert.equal(records.filter(row => row.payable_id === payableRace).length, 1);
   assert.equal(insertCount, 3, "duplicate retries load the winning row instead of issuing another insert");
-});
-
-test("AD Rights invoice-set lock race reloads a concurrent identical attachment only before approval", async () => {
-  const purchaseId = "00000000-0000-4000-8000-000000000911";
-  const actorId = "00000000-0000-4000-8000-000000000912";
-  const file = { rights_purchase_id: purchaseId, storage_bucket: "creator-private-documents",
-    storage_path: "content-addressed/bb/" + "b".repeat(64), file_name: "invoice.pdf",
-    content_type: "application/pdf", file_size_bytes: 6, uploaded_by: actorId };
-  const existing = [];
-  let insertAttempts = 0;
-  const db = {
-    from(table) {
-      const filters = {};
-      let insertRows = null;
-      const query = {
-        select() { return this; },
-        eq(column, value) { filters[column] = value; return this; },
-        is(column, value) { filters[column] = value; return this; },
-        maybeSingle() { return Promise.resolve({ data: { id: purchaseId, status: "pending" }, error: null }); },
-        insert(rows) { insertRows = rows; return this; },
-        then(resolve, reject) {
-          if (table === "creator_rights_purchases") return Promise.resolve({ data: [], error: null }).then(resolve, reject);
-          if (!insertRows) return Promise.resolve({ data: existing.filter(row => !row.deleted_at), error: null }).then(resolve, reject);
-          insertAttempts += 1;
-          existing.push({ id: "concurrent-rights-file", ...insertRows[0], file_name: "winner.pdf" });
-          return Promise.resolve({ data: null, error: { code: "23514", message: "invoice set locked by concurrent first insert" } }).then(resolve, reject);
-        }
-      };
-      return query;
-    }
-  };
-  const result = await addCreatorRightsPurchaseInvoiceFiles(db, purchaseId, [file], actorId);
-  assert.equal(insertAttempts, 1);
-  assert.equal(result.length, 1);
-  assert.equal(result[0].id, "concurrent-rights-file");
-  assert.equal(result[0].file_name, "winner.pdf");
 });

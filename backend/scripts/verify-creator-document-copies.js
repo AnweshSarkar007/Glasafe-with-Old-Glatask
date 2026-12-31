@@ -90,11 +90,10 @@ function addReference(map, reference) {
 
 async function fetchReferences(db) {
   const references = new Map();
-  const [approaches, contracts, payableFiles, rightsFiles, paymentHistory, dealEvidence] = await Promise.all([
+  const [approaches, contracts, payableFiles, paymentHistory, dealEvidence] = await Promise.all([
     fetchAllCreatorRows(db, "creator_work_approaches", "creator_work_id,communication_files", ["creator_work_id"]),
     fetchAllCreatorRows(db, "creator_work_execution_contract_files", "id,creator_work_id,storage_bucket,storage_path,file_size_bytes", ["id"]),
     fetchAllCreatorRows(db, "creator_payable_invoice_files", "id,payable_id,storage_bucket,storage_path,file_size_bytes,deleted_at", ["id"]),
-    fetchAllCreatorRows(db, "creator_rights_purchase_invoice_files", "id,rights_purchase_id,storage_bucket,storage_path,file_size_bytes,deleted_at", ["id"]),
     fetchAllCreatorRows(db, "creator_legacy_payment_history", "source_influencer_id,source_version,invoice_storage_bucket,invoice_storage_path,payment_contract_storage_bucket,payment_contract_storage_path", ["source_influencer_id", "source_version"]),
     fetchAllCreatorRows(db, "creator_accepted_deal_reconciliations", "id,evidence_storage_bucket,evidence_storage_path,evidence_file_name", ["id"])
   ]);
@@ -109,8 +108,7 @@ async function fetchReferences(db) {
   }
   for (const [rows, type] of [
     [contracts, "creator_work_execution_contract_files"],
-    [payableFiles, "creator_payable_invoice_files"],
-    [rightsFiles, "creator_rights_purchase_invoice_files"]
+    [payableFiles, "creator_payable_invoice_files"]
   ]) {
     for (const row of rows || []) {
       const deleted = type !== "creator_work_execution_contract_files" && Boolean(row.deleted_at);
@@ -235,8 +233,8 @@ async function verifyCreatorDocumentCopies(db, { now = () => new Date().toISOStr
     row.source_target_bytes_match = Boolean(source.bytes && target.bytes)
       && source.bytes.length === target.bytes.length && source.sha256 === target.sha256;
     const deletedInvoiceOnly = reference.reference_types.some(type => type.endsWith(".deleted"))
-      && reference.reference_types.filter(type => type.startsWith("creator_payable_invoice_files")
-        || type.startsWith("creator_rights_purchase_invoice_files")).every(type => type.endsWith(".deleted"));
+      && reference.reference_types.filter(type => type.startsWith("creator_payable_invoice_files"))
+        .every(type => type.endsWith(".deleted"));
     const targetMatchesRecordedCopy = Boolean(proof && target.bytes)
       && target.bytes.length === Number(proof.file_size_bytes) && target.sha256 === proof.content_sha256;
     if (source.error && deletedInvoiceOnly && (!proof || targetMatchesRecordedCopy || target.error)) row.status = "intentionally_deleted_tombstone";
@@ -313,7 +311,7 @@ async function verifyCreatorDocumentCopies(db, { now = () => new Date().toISOStr
   return {
     generated_at: now(),
     mode: "read-only-storage-verification",
-    source_classes: ["creator_work_approaches.communication_files", "creator_work_execution_contract_files", "creator_payable_invoice_files (active and deleted history)", "creator_rights_purchase_invoice_files (active and deleted history)", "creator_legacy_payment_history", "creator_accepted_deal_reconciliations.evidence"],
+    source_classes: ["creator_work_approaches.communication_files", "creator_work_execution_contract_files", "creator_payable_invoice_files (active and deleted history)", "creator_legacy_payment_history", "creator_accepted_deal_reconciliations.evidence"],
     target_bucket: TARGET_BUCKET,
     summary: {
       reference_count: references.length,

@@ -17,7 +17,7 @@
 --     branch and getUnreadCounts()/markThreadRead()'s recipient_id lookups.
 --
 -- Apply manually in the Supabase SQL editor per this repo's convention
--- (backend/sql/ is not auto-applied - see CLAUDE.md's Database section).
+-- (backend/sql/ is not auto-applied - see docs/architecture/ENGINEERING.md's Database section).
 
 drop index if exists chat_messages_thread_idx;
 

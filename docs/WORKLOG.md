@@ -1,3 +1,152 @@
+## 2026-12-31 - Keep selected creator visible in assignment search
+- What: After selecting a creator, the search field now retains a single searchable name or username value so the chosen creator remains visible in the filtered options.
+- Files: `frontend/influencer-followup.html` and `docs/WORKLOG.md`.
+- Verification: Both inline scripts parsed with `node --check`; `git diff --check` passed. No application tests.
+- Commit(s): None.
+
+## 2026-12-31 - Replace inline creator assignment with dialog
+- What: Unassigned works now open a compact assignment dialog with local creator search, Social/Performance choices, the existing handler display, a retry state, and immediate row updates. Removed the expandable table form and Close assignment control. Creator options reuse a one-minute cache, and a simultaneous assignment conflict triggers a Work List refresh.
+- Files: `frontend/influencer-followup.html`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, and `docs/WORKLOG.md`.
+- Verification: Inline JavaScript syntax check and `git diff --check` passed. No application tests, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-30 - Remove duplicate Execution video links
+- What: Removed the optional Execution video-link list from both Work Details edit flows, history rendering, service RPC payloads, and the historical import's normalized execution table insert. Added migration 107 to remove the normalized execution and follow-up columns and their save-RPC parameters while preserving the single Execution Link. Historical Creator work_data URL lists remain because Creator History reads them.
+- Files: `frontend/influencer-followup.html`, `backend/services/influencerCore.js`, `backend/scripts/prepare-creator-history-import.js`, `backend/sql/creator_v2/107_remove_execution_video_link_list.sql`, `docs/architecture/ENGINEERING.md`, and `docs/WORKLOG.md`.
+- Verification: `node --check` passed for the backend service and historical import script; `git diff --check` passed. The first migration attempt rolled back when the immutable confirmed-execution trigger blocked changing its historical snapshot. The revised migration leaves immutable snapshots untouched and was applied successfully. Read-only postflight confirmed both removed columns are absent, all three Execution RPCs have no video-link references, the single `execution_link` fields remain, and execution/contract row counts are unchanged.
+- Commit(s): `c9febd8 refactor(creator): remove duplicate execution video links`; `cf1a95b fix(creator): preserve confirmed execution snapshots`.
+
+## 2026-12-30 - Clarify pending Post-Work AD Rights payments
+- What: Work List approval cues now label approved Post-Work AD Rights awaiting their first installment as payment pending. This distinguishes the outstanding rights payment from a fully paid original work amount.
+- Files: `frontend/influencer-followup.html` and `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed. No browser walkthrough or application test suite was run.
+- Commit(s): None.
+
+## 2026-12-30 - Remove duplicate negotiation captions
+- What: Removed standalone Founder approval-status and decision-reason captions from each quotation round. The party label, timestamp, quotation breakdown and saved offer note remain.
+- Files: `frontend/influencer-followup.html`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, and `docs/WORKLOG.md`.
+- Verification: Both inline page scripts parsed with `node --check`; `git diff --check` passed. No browser walkthrough or application test suite was run.
+- Commit(s): None.
+
+## 2026-12-30 - Keep Creator Follow-ups tabs warm
+- What: Reused fresh Work List, Creator List and Founder Approvals data across tab switches, preserving filters, loaded rows and scroll position. Work List filter changes reuse its valid server snapshot; explicit refresh and live work updates get fresh data. Background refreshes keep existing rows visible, with per-work history/detail invalidation and single-flight list loads. No polling, backend/API changes or database changes.
+- Files: `frontend/influencer-followup.html`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, and `docs/WORKLOG.md`.
+- Verification: Both inline scripts parsed with `node --check`; `git diff --check` passed. No browser walkthrough or application test suite was run.
+- Commit(s): None.
+
+## 2026-12-30 - Remove duplicate Work List filter chips
+- What: Kept the active status, team, assignee and search values in their visible controls instead of repeating them in a separate chip row. Removable chips and Clear all remain for date and accepted-cost filters under More filters. Tightened chip spacing and focus treatment.
+- Files: `frontend/influencer-followup.html`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, and `docs/WORKLOG.md`.
+- Verification: Frontend inline-script syntax check and `git diff --check` passed. Browser rendering was not available for review.
+- Commit(s): None.
+
+## 2026-12-30 - Restore creator work history inside Work Details
+- What: Work Details again loads the creator's other work records when the current work row has no cached creator history. Earlier works appear below the selected work and retain the existing Open this work action. Restored the authenticated read route using the existing work-list service and cached history per creator until live updates invalidate it.
+- Files: `frontend/influencer-followup.html`, `backend/server.js`, `docs/reference/API_ROUTES.md`, `docs/modules/creator-followups/architecture/API-CONTRACTS.md`, and `docs/WORKLOG.md`.
+- Verification: Backend syntax check and `git diff --check` passed. No browser visual review was available in this session.
+- Commit(s): None.
+
+## 2026-12-30 - Separate Creator List heading from summary cards
+- What: Removed the Creator List panel header divider and added a small top gap before its summary cards so adjacent borders no longer collide visually. Other tab headers keep their existing divider.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed. No browser visual review was available in this session.
+- Commit(s): None.
+
+## 2026-12-30 - Keep Creator List cells aligned
+- What: Fixed the Creator identity cell by moving its grid layout onto an inner wrapper, allowing the table cell to retain its column width and continuous row divider.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed. Browser visual review was unavailable in this session.
+- Commit(s): None.
+
+## 2026-12-30 - Match Creator Work History cards to Work Details
+- What: Replaced the cramped three-column Work History table with the existing compact work cards, including visible profile facts, dates, status and Open this work actions. Added the historical work date to existing summary projections; no database schema changed.
+- Files: `frontend/influencer-followup.html`, `backend/services/influencerCore.js`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, `docs/WORKLOG.md`.
+- Verification: `node --check backend/services/influencerCore.js` and `git diff --check` passed. Browser visual review was unavailable in this session.
+- Commit(s): None.
+
+## 2026-12-30 - Compact the Creator List identity column
+- What: Reduced the oversized Creator column from 23% to 14% and rebalanced the other column widths to remove empty space beside short names and handles.
+- Files: `frontend/influencer-followup.html`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed. Browser visual review was unavailable in this session.
+- Commit(s): None.
+
+## 2026-12-30 - Streamline Creator List work history
+- What: Unified Creator List width with the other tabs, tightened desktop filters, removed redundant search chips, and corrected filtered-result infinite scrolling. Work History now renders cached summaries immediately, loads Creator Spend separately, and fetches only the selected work into the existing dialog; retired redundant history routes and service code.
+- Files: `frontend/influencer-followup.html`, `backend/server.js`, `backend/services/influencerCore.js`, `docs/reference/API_ROUTES.md`, `docs/modules/creator-followups/architecture/API-CONTRACTS.md`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, `docs/architecture/ENGINEERING.md`, `docs/WORKLOG.md`.
+- Verification: `node --check backend/server.js`, `node --check backend/services/influencerCore.js`, and `git diff --check` passed. No browser session was available; no database schema changes or live DB operations were needed.
+- Commit(s): None.
+
+## 2026-12-30 - Move Creator Spend into Work History and compact profile editing
+- What: Removed Creator Spend from Creator List rows and load paid Creator Spend only when a creator's Work History opens, where it appears in the profile summary. Rebalanced the seven-column table to fill its panel. Add and Edit Creator now use a centered, scrollable in-platform dialog with sticky actions.
+- Files: `frontend/influencer-followup.html`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, and `docs/WORKLOG.md`.
+- Verification: Reviewed the updated markup, modal state handling and table widths; `git diff --check` passed with existing line-ending warnings. Rendered browser review was unavailable because the connected Chrome host was unavailable. No automated tests, backend behavior changes, database changes, deployment or push.
+- Commit(s): None.
+
+## 2026-12-30 - Redesign Creator List and Founder Approvals
+- What: Added relationship count filters, compact search/advanced filters, applied-filter chips, A-Z/newest sorting, keyboard-accessible creator rows, and 25-row scroll loading. Paid Creator Spend now fills automatically as rows approach view, with four concurrent history reads at most. Removed per-row duplicate merge controls. Renamed the Founder surface to Founder Approvals, added category counts, oldest-first queues, pending age, row-to-work navigation, aligned actions, and empty-category hiding. Removed the redundant Create Work helper sentence. No backend workflow or approval behavior changed.
+- Files: `frontend/influencer-followup.html`, `docs/modules/creator-followups/business/FRONTEND-SPECIFICATION.md`, `docs/architecture/ENGINEERING.md`, and `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed with existing LF-to-CRLF warnings. No tests, database changes, deployment or push.
+- Commit(s): None.
+
+## 2026-12-30 - Sort and page the Creator Work List by Date Added
+- What: The Work List now orders newest Date Added first with an ID tie-breaker. Server-side filters are applied before paging, the first request returns 25 matching works, and an inner-scroll sentinel loads the next 25. Actor-bound short-lived snapshots preserve a consistent filtered result while scrolling and provide exact totals and global status counts without browser-side full-directory loading.
+- Files: `backend/server.js`, `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `docs/modules/creator-followups/architecture/API-CONTRACTS.md`, and `docs/WORKLOG.md`.
+- Verification: Backend and server syntax checks passed; both inline Creator page scripts parsed with Node; `git diff --check` passed with existing LF-to-CRLF warnings. No database changes, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-30 - Redesign User Management directory
+- What: Replaced the default wide employee permission table with a searchable six-column directory, interactive status tabs, role/designation/access filters, compact permission summaries, access details, an optional full access matrix, and a right-side employee editor with Profile, Permissions, and Report tags tabs. Kept existing API paths, form payload fields, role synchronization, creator permission dependencies, password reset, and account activation endpoints.
+- Files: `frontend/users.html`, `docs/WORKLOG.md`.
+- Verification: Parsed the inline page script with Node and ran `git diff --check`. The connected browser host is unavailable, so rendered desktop and mobile review could not be performed. No backend files changed.
+- Commit(s): None.
+
+## 2026-12-30 - Redesign Creator Work List interface
+- What: Reorganized the Work List into a compact header, quick status filters, a primary filter row, advanced date and accepted-total filters, removable applied-filter chips, and a scrollable table with sticky headers and clearer status badges. Existing Creator Work control IDs and handlers remain in place. The Founder update card is labelled as actions because the existing counter is action-based.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Parsed both inline page scripts with Node and ran `git diff --check`. Rendered browser review was unavailable because the connected browser host could not be reached. No backend or existing business-logic function changes.
+- Commit(s): None.
+
+## 2026-12-30 - Clarify and reorder portal navigation
+- What: Replaced the Instagram-only icon with a standard labeled `Creator Follow Ups` tab. The portal order is now Report, Creator Follow Ups, GlaTask, Founder Dashboard, Users across all 11 page headers. Kept the existing Creator permission-gating class.
+- Files: 11 portal pages in `frontend/`, `frontend/css/workspace-theme.css`, `docs/WORKLOG.md`.
+- Verification: Reviewed the shared navigation markup and permission visibility logic; `git diff --check` passed. No tests, database changes, deployment or push.
+- Commit(s): None.
+
+## 2026-12-30 - Correct GlaTask page loading label
+- What: Replaced the literal `Loading?` pagination label with `Loading…` for Team Workload and Team Tasks. The label returns to the result count or empty state when the request completes.
+- Files: `frontend/glatask.html`, `backend/test/glaTaskFrontend.test.js`, `docs/WORKLOG.md`.
+- Verification: Focused delayed Team Workload request test passed 1/1 and confirmed the pending and completed labels.
+- Commit(s): None.
+
+## 2026-12-30 - Reorder Team Tasks columns
+- What: Team Tasks now shows Task Assigned to, Task Assigned By, and Date & time first, with corresponding row values aligned. Other columns and behavior remain unchanged.
+- Files: `frontend/glatask.html`, `backend/test/glaTaskFrontend.test.js`, `docs/WORKLOG.md`.
+- Verification: Focused Team Tasks pagination and filtering test passed 1/1, including header and cell-label alignment on both pages and after applying filters.
+- Commit(s): None.
+
+## 2026-12-30 - Swap Completed Tasks people columns
+- What: Completed Tasks now shows Task Assigned To before Task Assigned by for Managers and Admins. Responsive cell labels and Employee-only rendering remain aligned.
+- Files: `frontend/glatask.html`, `backend/test/glaTaskFrontend.test.js`, `docs/WORKLOG.md`.
+- Verification: Focused Completed Tasks frontend test passed 1/1, including Manager/Admin column order and values plus Employee column rendering.
+- Commit(s): None.
+
+## 2026-12-30 - Keep To Approve closed during unrelated refreshes
+- What: Approval access checks now hide the To Approve section only when the user is unauthorized, allowing section navigation to control visibility for Admins and Managers. Added regression coverage for an Anshul Completed Tasks refresh.
+- Files: `frontend/glatask.html`, `backend/test/glaTaskFrontend.test.js`, `docs/WORKLOG.md`.
+- Verification: Focused Completed Tasks role and refresh test passed 1/1.
+- Commit(s): None.
+
+## 2026-12-29 - Allow combined GlaTask submission proof
+- What: Employees can submit a description, up to five links, one supported file, or any nonempty combination of those fields. The existing at-least-one rule and per-field limits remain in place.
+- Files: `frontend/glatask.html`, `backend/server.js`, `backend/sql/gla_task_write_rpc.sql`, `backend/sql/migrations/20261229_gla_task_combined_proof.sql`, `backend/test/glaTaskApi.test.js`, `backend/test/glaTaskFrontend.test.js`, `backend/test/glaTaskSqlIsolated.test.js`, `CLAUDE.md`, `PROJECT_BRAIN.md`, `docs/GLATASK_ROLLOUT.md`, `docs/WORKLOG.md`.
+- Verification: Focused UI, API, and PGlite migration tests passed. The combined-proof migration was applied twice in isolation and preserved the required-proof and field-limit checks. A broader API/SQL run still reports unrelated pre-existing task-creation and legacy-fixture failures. Live Supabase application was not possible from this workspace; apply the new migration before deploying to an existing installation.
+- Commit(s): None.
+
+## 2026-12-28 - Add task descriptions and additional links to GlaTask
+- What: Added required descriptions and optional additional links to task creation, task preview, task details, and planning edits. Added schema and RPC changes with participant-scoped projections and planning history.
+- Files: `frontend/glatask.html`, `backend/server.js`, `backend/services/glaTaskCore.js`, GlaTask SQL, `backend/test/glaTaskFrontend.test.js`
+- Verification: GlaTask frontend tests passed 39/39 after the add/remove controls and preview test update. Owner reported applying the new migration and updated write RPC to Supabase. Isolated SQL tests skipped because `GLATASK_PGLITE_PATH` is not configured, and REST postflight was unavailable from this runtime.
+- Commit(s): Not committed
 ## 2026-12-28 - Update GlaTask on Glatask-Updated
 - What: Imported GlaTask from b90ff54 while retaining Socket.IO task updates and keeping the scheduled reminder sweep disabled. No live SQL was applied.
 - Files: frontend/glatask.html, backend/server.js, backend/services/authCore.js, backend/services/glaTaskCore.js, GlaTask SQL, tests, fonts and documentation.
@@ -5,6 +154,91 @@
 - Commit(s): This commit updates GlaTask workflows, badges and workload views.
 
 ﻿## 2026-12-27 - Continue Ralph job 111 release verification
+## 2026-12-28 - Use one creator Location and contact
+- What: Updated the Creator profile contract to use one Location field, creator-only phone/email and one current Instagram identity. Removed account-selection and manager-contact APIs/UI fields, switched profile projections and work assignment to the current identity, and prepared migration 099 to drop obsolete columns, redact legacy snapshot keys, remove the primary flag and enforce one current account. Migration 098 was applied to GLASAFE; migration 099 is staged for after app deployment because the deployed app still reads the old columns.
+- Files: `frontend/influencer-followup.html`, `backend/services/influencerCore.js`, `backend/server.js`, `backend/scripts/import-influencer-csv.js`, `backend/sql/creator_v2/098_creator_location_and_single_account_api.sql`, `backend/sql/creator_v2/099_creator_profile_cleanup.sql`, Creator docs, `CLAUDE.md`, `PROJECT_BRAIN.md`.
+- Verification: Live read-only GLASAFE preflight found 153 canonical profiles, 132 populated Locations, 153 current Instagram identities, no duplicate-current or missing-current profiles, and three normalized plus three legacy rows with manager data. Migration 098 postflight confirmed the location RPC and four-argument assignment RPC. Local backend syntax checks, Creator page inline JavaScript parsing, `git diff --check`, and the new migration's whitespace check passed; no full tests or browser workflow ran. Migration 099 is not applied; no push or deployment.
+- Commit(s): None.
+
+## 2026-12-28 - Use fresh work state for AD Rights eligibility
+- What: Work Details used its cached Creator history row to decide whether Post-Work AD Rights could be added. A read-only GLASAFE lookup confirmed the screenshot work was approved and accepted, while the separately fetched payment summary carries the current work state. The AD Rights form now prefers that fresh summary row when evaluating eligibility.
+- Files: `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
+- Verification: A read-only GLASAFE query confirmed the work was approved and accepted; backend syntax checks, Creator page inline JavaScript parsing, and `git diff --check` passed. The diff check emitted only repository line-ending warnings. No payment or AD Rights write was performed.
+- Commit(s): None.
+## 2026-12-28 - Avoid duplicate installment invoice entry
+- What: An existing draft installment without an invoice remained visible above a second Create installment form, and the new-work form counted outstanding balance without subtracting reserved installments. The existing draft card is now the only active invoice/submit/remove path while a draft exists; available work amount subtracts draft, pending and approved reservations, and over-limit retries refresh the panel with a clear message.
+- Files: `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
+- Verification: Backend syntax checks, Creator page inline JavaScript parsing, and `git diff --check` passed; the diff check emitted only repository line-ending warnings. No browser upload or live payment write was performed.
+- Commit(s): None.
+## 2026-12-28 - Read nested payable ID for invoice upload
+- What: The installment RPC returns the new row as `data.payable`, but the UI looked for `data.id`, so it stopped before sending the invoice upload request and showed a misleading error. The UI now reads the nested ID, with a direct-ID fallback for compatibility.
+- Files: `frontend/influencer-followup.html`, `docs/API_ROUTES.md`, `docs/WORKLOG.md`.
+- Verification: `node --check` passed for backend files; the Creator page inline JavaScript parsed; the service and server modules loaded; `git diff --check` passed. No browser upload or live payment write was performed.
+- Commit(s): None.
+## 2026-12-28 - Unblock Execution contract upload
+- What: Supabase Postgres logs at the screenshot time showed the upload click's prerequisite draft save was rejected because Product Dispatch details were blank, before the contract Storage request began. Migration 097 permits incomplete drafts while retaining active-employee, accepted/Founder-approved work, revision, no-product, and entered-product checks. Upload now sends only files; the backend creates an empty parent Execution row only when needed by the contract-file foreign key, and the explicit Save draft action remains responsible for visible form fields.
+- Files: `backend/server.js`, `backend/services/influencerCore.js`, `backend/sql/creator_v2/097_allow_partial_execution_drafts.sql`, `frontend/influencer-followup.html`, `docs/API_ROUTES.md`, `docs/creator-followups/09-API-CONTRACTS.md`, `CLAUDE.md`, `PROJECT_BRAIN.md`, `docs/creator-followups/16-MIGRATION-AND-ROLLBACK.md`, `docs/WORKLOG.md`.
+- Verification: Live GLASAFE OPS migration history includes `20261228115022`; postflight confirms the old completeness gate is absent, no-product/product/accepted-work guards remain, and only `service_role` can execute the RPC. Backend syntax checks, page inline JavaScript parsing and `git diff --check` passed. Chrome access was unavailable, so no file upload was attempted in the browser. No push/deployment.
+- Commit(s): None.
+
+## 2026-12-28 - Remove AD Rights purchase invoice gate
+- What: Removed purchase-stage AD Rights invoice controls, APIs, association metadata, trigger/guard functions and the invoice lock column. Purchase submission and Founder approval use the saved terms and execution URL; payable installment invoice upload/approval remains intact. Applied migrations 091 and 092 to GLASAFE and removed two unshared content-addressed purchase-stage objects via the Storage API; a third requested path was already absent. The follow-up migration also removed the two orphaned blob registry rows. Kept one older imported source object because its legacy copy and alias records remain part of historical Creator data.
+- Files: `backend/sql/creator_v2/091_remove_rights_purchase_invoice_requirement.sql`, `backend/sql/creator_v2/092_remove_orphaned_rights_purchase_blobs.sql`, `backend/server.js`, `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, document scripts/tests, API and Creator decision docs, `PROJECT_BRAIN.md`, `CLAUDE.md`.
+- Verification: Live postflight confirms the purchase invoice table and lock column are absent, no database function references the removed table, the payable invoice table remains with 17 rows, and all three targeted storage paths are absent from `storage.objects`. `node --check` passed for changed backend JS files; `git diff --check` passed. Tests and browser workflows were not run. Application code is local and undeployed; no push.
+- Commit(s): None.
+
+## 2026-12-28 - Align AD Rights invoice upload controls
+- What: Replaced the native file input on pre-approval AD Rights purchases with the same compact custom picker used for installments. It now shows selected filenames and upload state; the approval submit button stays disabled until an invoice is attached. Widened the installment invoice column slightly and documented the separate purchase/payable invoice lifecycles.
+- Files: `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/creator-followups/08-DATABASE-ARCHITECTURE.md`, `docs/WORKLOG.md`.
+- Verification: `node --check` and `git diff --check` passed; inline page JavaScript parsed. No browser workflow or database changes were run.
+- Commit(s): None.
+
+## 2026-12-28 - Show approved AD Rights in Work List
+- What: Work List now projects Founder-approved AD Rights purchases with no first installment into AD Rights Approval Update, including unassigned works with no handler-scoped receipt. The queue clears when the first installment is created.
+- Files: `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/creator-followups/28-UPDATE-INDICATORS-PLAN.md`, `docs/WORKLOG.md`.
+- Verification: `node --check` and `git diff --check` passed; inline page JavaScript parsed. No browser or live-database checks were run.
+- Commit(s): None.
+
+## 2026-12-28 - Clarify post-work AD Rights entry
+- What: Renamed the payment section to include Post-Work AD Rights. The rights form now explains that its URL identifies the covered creator content/campaign, validates rate, duration and HTTP(S) URL before submission, and returns a clear next-step message after save. Backend validation now gives the same meaningful URL error before calling the existing RPC.
+- Files: `frontend/influencer-followup.html`, `backend/services/influencerCore.js`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
+- Verification: `node --check` and `git diff --check` passed; inline page JavaScript parsed. No database or browser workflow changes were run.
+- Commit(s): None.
+
+## 2026-12-28 - Trim expanded creator profile details
+- What: Removed crossed-out profile/work summary metrics and the duplicate relationship card from the expanded Work Details profile context. Replaced mojibake separators in its compact title with plain separators. Shared profile data remains because profile editing and reports use it.
+- Files: `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
+- Verification: `node --check` and `git diff --check` passed; inline page JavaScript parsed. No browser walkthrough or database changes were run.
+- Commit(s): None.
+
+## 2026-12-28 - Clean up payment status and installment form
+- What: Removed a misleading warning comparing the current payment ledger with a stale cached work settlement label. Hidden the disabled installment form when no eligible balance remains and widened the invoice area for a cleaner active form.
+- Files: `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
+- Verification: `node --check` and `git diff --check` passed; inline page JavaScript parsed. No browser workflow was run.
+- Commit(s): None.
+
+## 2026-12-28 - Preview invoices and surface approved payments
+- What: Invoice signed URLs no longer force attachment downloads, allowing browser preview for supported files. Work List now includes Founder-approved unpaid installments in Payment Approval Update, including unassigned works, and refreshes the loaded list after Founder approval.
+- Files: `backend/server.js`, `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/creator-followups/28-UPDATE-INDICATORS-PLAN.md`, `docs/WORKLOG.md`.
+- Verification: `node --check` and `git diff --check` passed; inline page JavaScript parsed. No browser or live-database tests were run.
+- Commit(s): None.
+
+## 2026-12-28 - Attach installment invoices in one step
+- What: New installments now require an invoice selection and attach the invoice as the installment is created, avoiding a visible draft-only step. Existing drafts use a compact custom uploader with explicit uploaded status; invoice rows now appear above Submit for Founder approval.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed; the page's inline JavaScript parsed with `vm.Script`. No browser or workflow tests were run.
+- Commit(s): None.
+## 2026-12-28 - Refresh accepted negotiation and remove delivery panel
+- What: Team responses now refresh the selected Work Details card after saving, so accepted negotiation and execution status appear without a browser reload. Removed the obsolete Content delivery section and renderer from Work Details.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed; the page's inline JavaScript parsed with `vm.Script`. No browser or workflow tests were run.
+- Commit(s): None.
+## 2026-12-28 - Compact Work Details and clarify counter response
+- What: Collapsed creator-level profile metrics in selected Work Details, keeping the selected work visible sooner. Replaced the Team response dropdown with clear Accept Founder offer and Revise Team offer actions; revised structured offers still return to Founder review.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed; the page's inline JavaScript parsed with `vm.Script`. No browser or workflow tests were run.
+- Commit(s): None.
+## 2026-12-27 - Continue Ralph job 111 release verification
 - What: Added the normalized Creator work archive API and legacy DELETE 410 response, corrected stale API fixtures and retired-route assertions, and verified live synthetic Founder decision locking/counter behavior plus installment over-balance rejection. Creator Spend/History parity matched across 153 handles and 221 records; four Playwright smoke checks now pass, with authenticated acceptance blocked by missing saved session state.
 - Files: `backend/server.js`, `backend/services/influencerCore.js`, `backend/scripts/audit-creator-history-spend.js`, `backend/test/influencerApi.test.js`, `backend/test/influencerAdRightsApi.test.js`, `backend/test/playwright/portal.smoke.spec.js`, `.ralph/job-20261226-121122-111/STATE.md`, `.ralph/job-20261226-121122-111/TEST_MANIFEST.json`, `.ralph/job-20261226-121122-111/PROGRESS.md`, `.ralph/job-20261226-121122-111/DECISIONS.md`, `docs/creator-followups/29-CREATOR-QUOTATION-UPGRADE.md`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
 - Verification: selected Creator audit/API/document tests 35/35; focused commercial terms, SQL, core and accepted-deal tests 108/108; frontend 98 passed, 6 skipped; Playwright 4 smoke checks passed, authenticated test blocked by missing storage state. Installed local Chromium and built ignored Founder assets. Read-only report parity: six totals matched, zero read failures/conflicts. Synthetic records that cannot be safely deleted are recorded in `TEST_MANIFEST.json`. No push or deployment.
@@ -28,7 +262,7 @@
 - Commit(s): Not yet committed.
 
 ## 2026-12-27 - Simplify Approach quotation entry
-- What: Moved Collaboration type to separate Approach details. Reduced quotation entry to three deliverables, Package price or Deliverable-wise price, and Included or Bifurcated AD Rights with monthly rate × months. Removed raw footage, notes, mixed pricing, fixed-total rights, and per-deliverable coverage from the Approach UI.
+- What: Moved Collaboration type to separate Approach details. Reduced quotation entry to three deliverables, Package price or Deliverable-wise price, and Included or Bifurcated AD Rights with monthly rate ÃƒÆ’Ã¢â‚¬â€ months. Removed raw footage, notes, mixed pricing, fixed-total rights, and per-deliverable coverage from the Approach UI.
 - Files: `frontend/influencer-followup.html`, `backend/test/influencerFrontend.test.js`, `docs/creator-followups/29-CREATOR-QUOTATION-UPGRADE.md`, `docs/WORKLOG.md`.
 - Verification: `git diff --check` on the touched implementation files passed. Tests were not run.
 - Commit(s): Not yet committed.
@@ -213,13 +447,13 @@
 - Commit(s): None.
 
 ## 2026-12-21 - Allow all Creator Payment handlers to record approved installments
-- What: Followed up on Anjaliâ€™s report. Her account is active and has Creator Edit and Payment access, but the work is assigned to Yashvi, so the current-assignee-only rule hid settlement. Broadened the action to any active employee with Creator Edit and Payment access; Founder approval remains required.
+- What: Followed up on AnjaliÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s report. Her account is active and has Creator Edit and Payment access, but the work is assigned to Yashvi, so the current-assignee-only rule hid settlement. Broadened the action to any active employee with Creator Edit and Payment access; Founder approval remains required.
 - Files: backend/sql/creator_v2/078_creator_payment_access_settlement.sql, frontend/influencer-followup.html, backend/test/influencerFrontend.test.js, backend/test/influencerApi.test.js, PROJECT_BRAIN.md, CLAUDE.md, docs/creator-followups/28-UPDATE-INDICATORS-PLAN.md.
 - Verification: Two focused tests passed for API permission and a Payment-access employee recording settlement on work assigned to someone else. Live postflight confirmed migration 078 and the database permission and Founder-approval guards. No payment records changed; no deployment.
 - Commit(s): None.
 
 ## 2026-12-21 - Let assigned Creator handlers record approved payments
-- What: Changed â€œMark installment paidâ€ so the current assigned handler can record settlement after Founder approval when they have Creator Edit and Payment access. Founders retain access. The API gates on Creator permissions, and migration 077 enforces active employee identity plus the current work assignment in the database RPC.
+- What: Changed ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Mark installment paidÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â so the current assigned handler can record settlement after Founder approval when they have Creator Edit and Payment access. Founders retain access. The API gates on Creator permissions, and migration 077 enforces active employee identity plus the current work assignment in the database RPC.
 - Files: backend/sql/creator_v2/077_creator_assigned_handler_payment_settlement.sql, backend/server.js, frontend/influencer-followup.html, backend/test/influencerApi.test.js, backend/test/influencerFrontend.test.js, PROJECT_BRAIN.md, CLAUDE.md, docs/creator-followups/28-UPDATE-INDICATORS-PLAN.md.
 - Verification: Two focused API and frontend tests passed. Live postflight confirmed migration 077 is recorded and both the current-assignee guard and Founder-approval guard are installed. No payment records were changed; no deployment.
 - Commit(s): None.
@@ -272,7 +506,7 @@
 - Commit(s): None.
 
 ## 2026-12-21 - Keep newly selected work visible in Work Details
-- What: Work Details now refreshes cached profile history when it does not include the clicked work and reports a clear refresh error if the selected work is still absent. The selected work stays expanded while sibling work cards collapse to their title/status with an â€œOpen this workâ€ action.
+- What: Work Details now refreshes cached profile history when it does not include the clicked work and reports a clear refresh error if the selected work is still absent. The selected work stays expanded while sibling work cards collapse to their title/status with an ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Open this workÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â action.
 - Files: frontend/influencer-followup.html, backend/test/influencerFrontend.test.js, docs/WORKLOG.md.
 - Verification: Focused jsdom Work Details regressions passed (3/3), including stale cache refresh, collapsed sibling navigation and late response protection; `git diff --check` passed. No database changes or deployment.
 - Commit(s): None.
@@ -493,7 +727,7 @@
 - Commit(s): None.
 
 ## 2026-12-19 - Open creator assignment after work creation
-- What: Saving a new work now loads creator choices and automatically opens that workâ€™s creator/account/team assignment controls in the Work List row. The work remains an unassigned brief until the explicit assignment is saved, after which its creator is immutable.
+- What: Saving a new work now loads creator choices and automatically opens that workÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s creator/account/team assignment controls in the Work List row. The work remains an unassigned brief until the explicit assignment is saved, after which its creator is immutable.
 - Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
 - Verification: `git diff --check` passed. No tests, browser checks, database operations or deployment were run.
 - Commit(s): None.
@@ -511,7 +745,7 @@
 - Commit(s): None.
 
 ## 2026-12-19 - Show empty Creator stage fields in view mode
-- What: When Execution is gated or has no saved draft, Work Details now shows its read-only fields with â€œNot recorded yetâ€ values. Payment shows the empty installment amount/date/invoice fields in view mode when there are no installments or the ledger fails to load, without enabling edits.
+- What: When Execution is gated or has no saved draft, Work Details now shows its read-only fields with ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Not recorded yetÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â values. Payment shows the empty installment amount/date/invoice fields in view mode when there are no installments or the ledger fails to load, without enabling edits.
 - Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
 - Verification: `git diff --check` passed. No tests, browser checks, database operations or deployment were run.
 - Commit(s): None.
@@ -537,7 +771,7 @@
 ## 2026-12-19 - Clarify Creator Negotiation and Execution views
 - What: Renamed the Work Details disclosure to Negotiation and gave negotiation forms and round history a responsive layout. Execution now renders saved drafts and contract links read-only when Founder approval or Edit permission prevents changes; stale `founder_decision` status alone no longer mislabels Negotiation as view-only.
 - Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
-- Verification: `git diff --check -- frontend/influencer-followup.html` passed; confirmed the obsolete â€œOffer roundsâ€ label is absent. No tests, browser checks, database operations or deployment were run.
+- Verification: `git diff --check -- frontend/influencer-followup.html` passed; confirmed the obsolete ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Offer roundsÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â label is absent. No tests, browser checks, database operations or deployment were run.
 - Commit(s): None.
 
 ## 2026-12-19 - Keep Creator workflow stages accessible
@@ -861,7 +1095,7 @@
 - Commit(s): None.
 
 ## 2026-12-18 - Rehearse Creator migrations on synthetic PostgreSQL baseline
-- What: Built a fresh loopback PostgreSQL 17.11 cluster from the ordered pre-v2 Creator baseline and replayed migrations 000â€“043 plus corrective 012a/014a. The fixture used 73 clearly fictional accepted works to exercise migration 023's existing 73/57/4 assertions without weakening them. The migrations committed through 043; local postflight confirmed 73 synthetic profiles, works and deals (57 known totals, 16 unknown, 4 itemized), plus expected 042/043 objects and hold RPC ACLs.
+- What: Built a fresh loopback PostgreSQL 17.11 cluster from the ordered pre-v2 Creator baseline and replayed migrations 000ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ043 plus corrective 012a/014a. The fixture used 73 clearly fictional accepted works to exercise migration 023's existing 73/57/4 assertions without weakening them. The migrations committed through 043; local postflight confirmed 73 synthetic profiles, works and deals (57 known totals, 16 unknown, 4 itemized), plus expected 042/043 objects and hold RPC ACLs.
 - Limits: This validates migration execution against synthetic inputs only, not real GLASAFE data parity or transaction/concurrency acceptance. The server was stopped and the cluster, fixture and logs are retained under `.tmp/creator-v2-synthetic-rehearsal`. Live Supabase migration/table listing returned permission errors during this turn; no live SQL was run.
 - Files: `docs/creator-followups/25-ACCEPTANCE-MATRIX.md`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md` (local fixture and logs retained under `.tmp/creator-v2-synthetic-rehearsal`).
 - Verification: All listed SQL migration files completed in order in PostgreSQL 17.11. Read-only synthetic postflight passed. A separate transactional SQL exercise approved one synthetic legacy PRICE request and one synthetic AD_RIGHTS request, verifying target/status/decision/revision/pending-queue effects. Another rollback-only transaction verified native AD Rights approval without an invoice, one postapproval multi-file batch, lock creation, rejected postapproval inserts/edits/deletes, and preapproval Founder deletion/replacement. A third rollback-only transaction verified D13 archive/merge handle release and reuse with duplicate-owner rejection, plus D14 assigned-handler hold/release audit actor and unchanged lifecycle status. All three transactions rolled back; query files remain under `.tmp/creator-v2-synthetic-rehearsal/`. No production migration, data change, deployment or table retirement occurred.
@@ -1094,7 +1328,7 @@
 - Commit(s): None.
 
 ## 2026-12-17 - Add Creator acceptance evidence matrix
-- What: Added `docs/creator-followups/25-ACCEPTANCE-MATRIX.md` mapping A01â€“A25 and D1â€“D17 to current named tests, migration/postflight evidence, and remaining gates. Marked mock/UI checks separately from database proof and retained unresolved acceptance blockers.
+- What: Added `docs/creator-followups/25-ACCEPTANCE-MATRIX.md` mapping A01ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œA25 and D1ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œD17 to current named tests, migration/postflight evidence, and remaining gates. Marked mock/UI checks separately from database proof and retained unresolved acceptance blockers.
 - Why: Make T25 reviewable without overstating the maturity of migrations, mocked tests, or live workflow acceptance.
 - Verification: Read-only cross-check against `18-TEST-SCENARIOS.md`, `19-ACCEPTANCE-CRITERIA.md`, `20-DECISION-LOG.md`, `21-COVERAGE-MATRIX.md`, `22-IMPLEMENTATION-PROGRESS.md`, `24-DATA-TRANSFER-MAP.md`, and current test inventory. Matrix refreshed against the latest reported focused T07, T17, T18, T22 (2/2 document API suites) and T23 (accessible control names 1/1) results; those tests were run separately, not by this documentation task. No live systems were accessed.
 - Files: `docs/creator-followups/25-ACCEPTANCE-MATRIX.md`, `docs/WORKLOG.md`.
@@ -1131,7 +1365,7 @@
 ## 2026-12-17 - Apply Creator approval and offer response fixes
 - What: Reviewed and applied migration 029 for normalized offer responses on native works and migration 030 for atomic Founder approval of eligible legacy team counters. The 030 bridge records a new typed offer and accepted deal, preserves Founder attribution, requires live evidence of zero AD Rights, and synchronizes the legacy accepted round. Added Creator merge, Founder queue, no-product execution, AD Rights invoice access, and Creator spend exclusion regressions. Kept all pending D15 records unchanged and recorded the unresolved A18/D7 native AD Rights invoice-timing conflict.
 - Why: The installed price-approval RPC accepted legacy team counters without linking an offer, causing accepted-deal capture to roll back the whole decision. Native offer response also previously required a legacy influencer row. The clarified owner rules require no-product work to skip dispatch and D11 Creator spend to exclude rights/product/delivery costs.
-- Verification: Supabase migration history records `20261217135327 creator_native_offer_response` and `20261217140003 creator_legacy_counter_acceptance`. Read-only catalog checks confirm service-role-only RPC access, internal trigger/helper permissions, and ordered bridge-before-deal triggers. Pujah â‚¹10,000 and Rekha â‚¹45,000 remain pending with original work state, one opening offer each, and no accepted deals. The Swastik â‚¹7,000 AD Rights request remains pending with zero decision events. SELECT-only postflight reconfirmed 203/203 influencer and 1/1 follow-up snapshots, 407 source-history rows, 156/156 required payment-history matches, 5/5 rights mappings, 73 accepted deals, 103/103 verified documents, 2 old-table foreign keys, 9 old-table triggers, 15 routines referencing old tables, and 5 views. Focused Creator merge, Founder queue DOM, no-product DOM, native offer-response API, AD Rights invoice access, and Creator spend tests passed (1/1, 1/1, 1/1, 2/2, 1/1, 1/1); test files passed `node --check`. `git diff --check` reports only pre-existing trailing whitespace in `backend/services/shadowfaxImport.js`; no live approval or deployment was performed.
+- Verification: Supabase migration history records `20261217135327 creator_native_offer_response` and `20261217140003 creator_legacy_counter_acceptance`. Read-only catalog checks confirm service-role-only RPC access, internal trigger/helper permissions, and ordered bridge-before-deal triggers. Pujah ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹10,000 and Rekha ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹45,000 remain pending with original work state, one opening offer each, and no accepted deals. The Swastik ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹7,000 AD Rights request remains pending with zero decision events. SELECT-only postflight reconfirmed 203/203 influencer and 1/1 follow-up snapshots, 407 source-history rows, 156/156 required payment-history matches, 5/5 rights mappings, 73 accepted deals, 103/103 verified documents, 2 old-table foreign keys, 9 old-table triggers, 15 routines referencing old tables, and 5 views. Focused Creator merge, Founder queue DOM, no-product DOM, native offer-response API, AD Rights invoice access, and Creator spend tests passed (1/1, 1/1, 1/1, 2/2, 1/1, 1/1); test files passed `node --check`. `git diff --check` reports only pre-existing trailing whitespace in `backend/services/shadowfaxImport.js`; no live approval or deployment was performed.
 - Files: `backend/sql/creator_v2/029_creator_native_offer_response.sql`, `backend/sql/creator_v2/030_creator_legacy_counter_acceptance.sql`, `backend/services/influencerCore.js`, `backend/test/influencerApi.test.js`, `backend/test/influencerFrontend.test.js`, `backend/test/influencerCore.test.js`, `CLAUDE.md`, `PROJECT_BRAIN.md`, `docs/creator-followups/22-IMPLEMENTATION-PROGRESS.md`, `docs/creator-followups/24-DATA-TRANSFER-MAP.md`, `docs/WORKLOG.md`.
 - Commit(s): None.
 
@@ -1248,7 +1482,7 @@
 ## 2026-12-17 - Separate accepted Creator deals from offer rounds
 - What: Added and applied migration 023 with immutable `creator_accepted_deals` rows separate from offer history. Backfilled all 73 explicit legacy acceptances with exact source version/hash, preserving 57 known totals, four evidenced itemized splits, 53 unallocated totals and 16 unknown totals. Updated Work List/Work Details service projections to read accepted deals, and changed the payment details path to use versioned legacy payment history and suppress an outstanding balance until accepted terms and settlement are reconciled. Added user-facing guidance for missing totals, unknown allocations and conflicting payment evidence.
 - Why: Legacy accepted totals frequently differ from the old opening offer row, so treating the offer round as the accepted deal loses terms or invents a split. Immutable accepted-deal records preserve the accepted amount independently and keep unresolved settlement out of live balance math.
-- Verification: Supabase recorded `20261217105358 creator_accepted_deals`. Postflight confirmed 73 rows; 57 known amounts; four itemized and 53 unallocated totals; 16 unknown totals; zero source-hash, target-work or accepted-total mismatches; and RLS access restricted to `service_role`. Migration 022's two safe links retain balances of â‚¹20,000 and â‚¹4,000. `node --check backend/services/influencerCore.js` and scoped `git diff --check` passed. No application tests or browser workflow were run. Native acceptance/payment RPCs still require conversion to accepted-deal IDs; code is local and not deployed.
+- Verification: Supabase recorded `20261217105358 creator_accepted_deals`. Postflight confirmed 73 rows; 57 known amounts; four itemized and 53 unallocated totals; 16 unknown totals; zero source-hash, target-work or accepted-total mismatches; and RLS access restricted to `service_role`. Migration 022's two safe links retain balances of ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹20,000 and ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹4,000. `node --check backend/services/influencerCore.js` and scoped `git diff --check` passed. No application tests or browser workflow were run. Native acceptance/payment RPCs still require conversion to accepted-deal IDs; code is local and not deployed.
 - Files: `backend/sql/creator_v2/023_creator_accepted_deals.sql`, `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `CLAUDE.md`, `PROJECT_BRAIN.md`, `docs/creator-followups/16-MIGRATION-AND-ROLLBACK.md`, `docs/creator-followups/22-IMPLEMENTATION-PROGRESS.md`, `docs/WORKLOG.md`.
 
 # 2026-12-17 - Align Creator content and payment guidance with D6
@@ -1810,7 +2044,7 @@
 - Verification: GlaTask inline script parsed successfully; `git diff --check` passed.
 
 ## 2026-12-08 - Hide non-self-assignment approver summary
-- What: Removed the automatic â€œApprover: â€¦â€ helper text from normal Add Task assignments. The approver summary is now visible only for employee self-assignment, where an approver must be selected.
+- What: Removed the automatic ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Approver: ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â helper text from normal Add Task assignments. The approver summary is now visible only for employee self-assignment, where an approver must be selected.
 - Files: `frontend/glatask.html`, `docs/WORKLOG.md`
 - Verification: GlaTask inline script parsed successfully; `git diff --check` passed.
 
@@ -1845,7 +2079,7 @@
 - Verification: Reviewed the form state and payload against the existing assignment RPC defaults; no automated tests run.
 
 ## 2026-12-08 - Standardize GlaTask Anshul display name
-- What: Replaced the abbreviated GlaTask display alias with â€œAnshul Choukhanyâ€ in fresh schema setup, the legacy migration, the protected admin configuration rule, and workbook documentation. The existing approver display override already uses the full name. Apply the updated admin RPC SQL and audited role update manually in Supabase to change the live display alias.
+- What: Replaced the abbreviated GlaTask display alias with ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Anshul ChoukhanyÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â in fresh schema setup, the legacy migration, the protected admin configuration rule, and workbook documentation. The existing approver display override already uses the full name. Apply the updated admin RPC SQL and audited role update manually in Supabase to change the live display alias.
 - Files: `backend/sql/create_gla_tasks.sql`, `backend/sql/migrations/20261207_gla_task_workflow.sql`, `backend/sql/gla_task_admin_config_rpc.sql`, `backend/test/glaTaskSqlIsolated.test.js`, `docs/GLATASK_WORKBOOK_MAPPING.md`, `docs/WORKLOG.md`
 - Verification: Searched for the abbreviated alias; no repository occurrences remain. No automated tests run.
 
@@ -1860,7 +2094,7 @@
 - Verification: Reviewed the membership-based category projection and category-change refresh path; no automated tests run.
 
 ## 2026-12-07 - Use full Anshul name for GlaTask approver
-- What: Displayed â€œAnshul Choukhanyâ€ for the protected GlaTask administrator wherever he is shown as an approver, including approver selection and task details. Other task identity labels continue using their configured display names.
+- What: Displayed ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Anshul ChoukhanyÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â for the protected GlaTask administrator wherever he is shown as an approver, including approver selection and task details. Other task identity labels continue using their configured display names.
 - Verification: Reviewed the approver projection and display paths; no automated tests run.
 - Files: `backend/services/glaTaskCore.js`, `docs/WORKLOG.md`
 
@@ -2053,9 +2287,9 @@
 - Commit(s): pending; not pushed
 
 ## 2026-12-01 - Normalize blank 550 ml bottle SKUs
-- What: Confirmed all 545 delivered `NO SKU` line rows (602 units) in the Aug 1â€“Dec 1 window are 550 ml Soothing Slate or Mellow Mist bottles. The three component mappings already exist. Shopify sync now writes the inferred `GLS-CG-201/202/203` code from known parenthesized color titles when the variant SKU is blank; added and applied an idempotent SQL backfill for existing Shopify line rows without changing raw Shopify payloads.
+- What: Confirmed all 545 delivered `NO SKU` line rows (602 units) in the Aug 1ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œDec 1 window are 550 ml Soothing Slate or Mellow Mist bottles. The three component mappings already exist. Shopify sync now writes the inferred `GLS-CG-201/202/203` code from known parenthesized color titles when the variant SKU is blank; added and applied an idempotent SQL backfill for existing Shopify line rows without changing raw Shopify payloads.
 - Files: `backend/shopify/orders/orderSync.js`, `backend/sql/backfill_shopify_blank_550ml_bottle_skus.sql`, `docs/PRODUCT_MAPPING.md`, `docs/WORKLOG.md`
-- Verification: Read-only live audit grouped 311 Soothing Slate units across 270 lines (257 orders) to `GLS-CG-201`, and 291 Mellow Mist units across 275 lines (264 orders); each resolved to an existing `bottles` mapping. The backfill normalized 712 historical line rows (804 units): 360 rows / 427 units to `GLS-CG-201` and 352 rows / 377 units to `GLS-CG-203`. Postflight returned zero `NO SKU` lines or units for the delivered Aug 1â€“Dec 1 query window, and all 545 variant-title rows now resolve to the intended mapped codes. No Tranquil Teal rows required backfill. `node --check` and `git diff --check` passed; no tests run.
+- Verification: Read-only live audit grouped 311 Soothing Slate units across 270 lines (257 orders) to `GLS-CG-201`, and 291 Mellow Mist units across 275 lines (264 orders); each resolved to an existing `bottles` mapping. The backfill normalized 712 historical line rows (804 units): 360 rows / 427 units to `GLS-CG-201` and 352 rows / 377 units to `GLS-CG-203`. Postflight returned zero `NO SKU` lines or units for the delivered Aug 1ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œDec 1 query window, and all 545 variant-title rows now resolve to the intended mapped codes. No Tranquil Teal rows required backfill. `node --check` and `git diff --check` passed; no tests run.
 - Commit(s): pending; not pushed
 
 ## 2026-12-01 - Reduce Founder Products cold-query time
@@ -2136,7 +2370,7 @@
 ## 2026-11-06 - Prevent Founder requests from rejected work
 - What: Traced the latest live approval attempt to a work already rejected earlier. Its legacy `quotation_status` remained `declined`, so the database trigger correctly kept the linked work rejected even though the negotiation API had accepted another request. Negotiation now opens read-only for rejected work, and the API returns a conflict instead of reporting a misleading save.
 - Files: `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `docs/WORKLOG.md`
-- Verification: Live read-only Supabase inspection confirmed the rejected state and enabled trigger. Targeted checks passed for a â‚¹2,000 acceptance under a â‚¹2,700 limit, an above-limit Founder request, and the rejected-work 409 guard; backend and inline page-script syntax checks plus `git diff --check` passed. No database changes or server were run.
+- Verification: Live read-only Supabase inspection confirmed the rejected state and enabled trigger. Targeted checks passed for a ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹2,000 acceptance under a ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹2,700 limit, an above-limit Founder request, and the rejected-work 409 guard; backend and inline page-script syntax checks plus `git diff --check` passed. No database changes or server were run.
 - Commit(s): pending
 
 ## 2026-11-06 - Restore Negotiation decision actions
@@ -2182,7 +2416,7 @@
 - Commit(s): pending
 
 ## 2026-11-05 - Correct creator quotation approval flow
-- What: Approach now records the Creator Quotation without queuing Founder review. Negotiation labels identify the Creator Quotation, 30% Our Quotation Limit, and Our Quotation / Final Deal; the team may accept at or below the limit only below â‚¹15,000, while prices at/above â‚¹15,000 or above the limit require explicit Founder approval. Updated the compatibility trigger so only explicit negotiation requests enter Founder review and cleared stale initial-quote requests.
+- What: Approach now records the Creator Quotation without queuing Founder review. Negotiation labels identify the Creator Quotation, 30% Our Quotation Limit, and Our Quotation / Final Deal; the team may accept at or below the limit only below ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹15,000, while prices at/above ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹15,000 or above the limit require explicit Founder approval. Updated the compatibility trigger so only explicit negotiation requests enter Founder review and cleared stale initial-quote requests.
 - Schema: Applied `creator_negotiation_founder_request_only.sql` to the configured GLASAFE Supabase project; pre-apply inspection found two stale pending initial quotes. Post-apply verification confirmed zero pending initial quotes and zero pending Founder requests.
 - Files: `backend/services/influencerCore.js`, `backend/sql/creator_founder_decision_workflow.sql`, `backend/sql/creator_negotiation_founder_request_only.sql`, `frontend/influencer-followup.html`, `CLAUDE.md`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`
 - Verification: `node --check backend/services/influencerCore.js`, `git diff --check`, Supabase schema inspection, and post-apply read-only verification passed. No workflow tests were run.
@@ -2256,7 +2490,7 @@
 - Commit(s): pending in working tree
 
 ## 2026-11-05 - Include negotiated rates in creator history totals
-- What: Creator history Total paid now includes each campaign's accepted/negotiated rate even when no payment invoice has been uploaded, with recorded payment AD Rights added when applicable. Updated the history explanation and added regression coverage for Krishna's eight campaigns (â‚¹64,000 total).
+- What: Creator history Total paid now includes each campaign's accepted/negotiated rate even when no payment invoice has been uploaded, with recorded payment AD Rights added when applicable. Updated the history explanation and added regression coverage for Krishna's eight campaigns (ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹64,000 total).
 - Files: `backend/services/influencerCore.js`, `backend/test/influencerCore.test.js`, `frontend/influencer-followup.html`, `docs/WORKLOG.md`
 - Verification: `node --test test/influencerCore.test.js` (22 passed); `git diff --check`.
 - Commit(s): pending in working tree
@@ -2302,7 +2536,7 @@
 - Files: `backend/services/authCore.js`, `backend/server.js`, `frontend/influencer-followup.html`, `frontend/users.html`, `CLAUDE.md`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`
 - Verification: focused API/frontend/navigation tests passed (69 passed, 5 skipped); syntax checks and `git diff --check` passed. SQL was not executed by the agent.
 ## 2026-11-03 - Map engineering improvement plan
-- What: Added a codebase system map and phased improvement plan for Supabase Postgres, backend engineering, API contract testing, and 100â€“200-user k6 testing. Added paired reusable backend, Schemathesis, and k6 specialist roles and expanded the Postgres role.
+- What: Added a codebase system map and phased improvement plan for Supabase Postgres, backend engineering, API contract testing, and 100ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ200-user k6 testing. Added paired reusable backend, Schemathesis, and k6 specialist roles and expanded the Postgres role.
 - Files: `docs/ENGINEERING_REVIEW.md`, `AGENTS.md`, `PROJECT_BRAIN.md`, `.agents/agents/`, `.claude/agents/`, `docs/WORKLOG.md`
 - Verification: Source inventory found 11 HTML pages, 16 backend services, 68 `.sql` files, 23 test files, and 146 Express route registrations in a 7,579-line `backend/server.js`; no tracked OpenAPI, Schemathesis, k6, or CI workflow files were found. Read-only GLASAFE advisor and metadata checks found `public.chat_messages` RLS disabled with anon/authenticated SELECT/INSERT/UPDATE/DELETE grants. `refresh_report_order_facts` is SECURITY DEFINER, has default-NULL arguments and no fixed search_path, and is executable by anon/authenticated; its checked-in function body truncates/rebuilds the full facts table when all args are NULL. Static review also confirmed no accepted-status guard in the Approach update and found up to 50/51 memory-buffered uploads capped at 20 MB each. Other advisor items: 21 mutable-search-path function warnings; 7 unindexed foreign keys; 1 duplicate-index warning; 92 unused-index notices. No live changes, API fuzzing, load test, or application tests run.
 - Commit(s): pending in working tree
@@ -2350,7 +2584,7 @@
 - Commit(s): pending in working tree
 
 ## 2026-10-31 - Calculate Execution Product Cost from product map prices
-- What: Product options now return `db_price`; the Execution product picker calculates Product Cost as the sum of price Ã— quantity and feeds the existing Total Cost to Company calculation. Product Cost is read-only in the form.
+- What: Product options now return `db_price`; the Execution product picker calculates Product Cost as the sum of price ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â quantity and feeds the existing Total Cost to Company calculation. Product Cost is read-only in the form.
 - Files: `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `backend/test/influencerCore.test.js`, `README.md`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`
 - Verification: Focused product/core and creator frontend tests pending final run; no live SQL or database writes performed.
 - Commit(s): pending in working tree
@@ -2362,13 +2596,13 @@
 - Commit(s): pending in working tree
 
 ## 2026-10-31 - Show Accept for eligible Negotiated Rates
-- What: The primary Negotiation action now displays `Accept` when the rate is below both the Highest Closing Rate and â‚¹15,000. Rates at or below the closing rate but meeting the amount threshold display `Send to Founder`; exact closing-rate and founder-required paths remain available.
+- What: The primary Negotiation action now displays `Accept` when the rate is below both the Highest Closing Rate and ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹15,000. Rates at or below the closing rate but meeting the amount threshold display `Send to Founder`; exact closing-rate and founder-required paths remain available.
 - Files: `frontend/influencer-followup.html`, `backend/test/influencerFrontend.test.js`, `docs/WORKLOG.md`
 - Verification: Creator frontend/core/workflow suite: 72 passed, 0 failed, 6 skipped; Node syntax checks and `git diff --check` passed.
 - Commit(s): pending in working tree
 
 ## 2026-10-31 - Allow direct team acceptance below both negotiation thresholds
-- What: Negotiated rates below both the 30% Highest Closing Rate and â‚¹15,000 now persist as `team_accepted`, complete Negotiation, and unlock Execution without Founder Approval. Founder review remains required when either threshold is met or exceeded.
+- What: Negotiated rates below both the 30% Highest Closing Rate and ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹15,000 now persist as `team_accepted`, complete Negotiation, and unlock Execution without Founder Approval. Founder review remains required when either threshold is met or exceeded.
 - Files: `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `backend/test/influencerFrontend.test.js`, `README.md`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`
 - Verification: Creator frontend/core/workflow suite: 72 passed, 0 failed, 6 skipped; Node syntax checks and `git diff --check` passed.
 - Commit(s): pending in working tree
@@ -2726,13 +2960,13 @@
 - Commit(s): pending in working tree
 
 ## 2026-10-29 - Make workflow close control a contained square
-- What: Kept the Ã— readable while reducing only the close-button box to a small square and reserving right-side header space to prevent clipping.
+- What: Kept the ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â readable while reducing only the close-button box to a small square and reserving right-side header space to prevent clipping.
 - Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`
 - Verification: Focused workflow frontend test passes; `git diff --check` passes.
 - Commit(s): pending in working tree
 
 ## 2026-10-29 - Reduce workflow dialog close-button footprint
-- What: Reduced the top-right close-button area to 24px and matched the workflow header column so the Ã— remains fully visible without crowding the dialog edge.
+- What: Reduced the top-right close-button area to 24px and matched the workflow header column so the ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â remains fully visible without crowding the dialog edge.
 - Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`
 - Verification: Focused workflow frontend test passes; `git diff --check` passes.
 - Commit(s): pending in working tree
@@ -2822,7 +3056,7 @@
 - Commit(s): pending in working tree
 
 ## 2026-10-29 - Refine quotation-round statuses
-- What: Renegotiated quotation rounds now display â€œRe-Negotiated.â€ Accepted rounds show a green Accepted button directly, without a duplicate status badge below it.
+- What: Renegotiated quotation rounds now display ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Re-Negotiated.ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â Accepted rounds show a green Accepted button directly, without a duplicate status badge below it.
 - Files: `frontend/influencer-followup.html`, `backend/test/influencerFrontend.test.js`, `docs/WORKLOG.md`
 - Verification: Focused Negotiation frontend tests and `git diff --check` pass.
 - Commit(s): pending in working tree
@@ -3015,7 +3249,7 @@
 - Commit(s): pending in working tree
 
 ## 2026-10-27 - Keep creator detail open until an outside click
-- What: Clicking the same creatorâ€™s `i` button no longer collapses its follow-up and price-history details. Clicking elsewhere in the table or outside the table closes the open detail; selecting another creator switches the single open detail to that creator.
+- What: Clicking the same creatorÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s `i` button no longer collapses its follow-up and price-history details. Clicking elsewhere in the table or outside the table closes the open detail; selecting another creator switches the single open detail to that creator.
 - Files: `frontend/influencer-followup.html`, `backend/test/influencerFrontend.test.js`, `docs/WORKLOG.md`
 - Verification: Updated Founder detail interaction test passes; `git diff --check` and Node syntax checks pass. The focused suite still has one unrelated existing `contacted_at` assertion failure.
 - Commit(s): pending in working tree
@@ -3292,7 +3526,7 @@
 - Commit(s): pending in working tree
 
 ## 2026-10-26 - Label creator cards plainly
-- What: Changed the creator card serial label from â€œS. No.â€ to â€œCreatorâ€ while keeping the same newest-first numbering.
+- What: Changed the creator card serial label from ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“S. No.ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â to ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“CreatorÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â while keeping the same newest-first numbering.
 - Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`
 - Verification: Inline JavaScript syntax check and `git diff --check` passed.
 - Commit(s): pending in working tree
@@ -3304,7 +3538,7 @@
 - Commit(s): pending in working tree
 
 ## 2026-10-26 - Collapse secondary creator details
-- What: Kept Phone, Email ID, Categories, Previously Worked, and Assigned Member visible on Creator Information cards. Moved city, language, performance metrics, and partnership totals into a collapsed accessible â€œMore creator detailsâ€ dropdown.
+- What: Kept Phone, Email ID, Categories, Previously Worked, and Assigned Member visible on Creator Information cards. Moved city, language, performance metrics, and partnership totals into a collapsed accessible ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“More creator detailsÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â dropdown.
 - Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`
 - Verification: Inline JavaScript syntax check and `git diff --check` passed. Focused frontend suite ran with 9 passing tests and 1 pre-existing date-field expectation failure; no automated live-DB tests or live changes were run.
 - Commit(s): pending in working tree
@@ -3412,7 +3646,7 @@
 - Commit(s): none
 
 ## 2026-10-21 - Replay every 2026 Founder Orders month for performance comparison
-- What: Queried each 2026 Founder Orders month once using the read-only production RPC, then replayed each response through the committed and current local pages. Januaryâ€“October contained 4,380â€“10,454 orders per month; Novemberâ€“December had no orders. The redesigned charts used 214â€“225 SVG nodes in populated months versus 865â€“940 previously and were generally faster in local jsdom rendering.
+- What: Queried each 2026 Founder Orders month once using the read-only production RPC, then replayed each response through the committed and current local pages. JanuaryÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œOctober contained 4,380ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ10,454 orders per month; NovemberÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œDecember had no orders. The redesigned charts used 214ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ225 SVG nodes in populated months versus 865ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ940 previously and were generally faster in local jsdom rendering.
 - Files: `docs/WORKLOG.md`; temporary benchmark script removed after use
 - Verification: Three page initializations and ten measured warm dashboard renders per version/month, with the same response supplied to both versions. Database queries and frontend timings were kept separate; no live data was changed. Results are local DOM timing, not browser paint or end-to-end user latency.
 - Commit(s): none
@@ -3474,7 +3708,7 @@
 ## 2026-10-13 - Cache ABC retention matches
 - What: Added and backfilled `abc_retention_matches` for the ABC 30-hour Shopify contact rule, with triggers for new/updated ABC leads and Shopify orders. Updated the ABC listing RPC to use the indexed cache instead of rescanning Shopify on every request.
 - Files: `backend/sql/abc_retention_match_cache.sql`, `backend/sql/get_abc_workspace_orders_paginated.sql`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`
-- Verification: Live cache contains 8,170 matches; both maintenance triggers are installed; the ABC RPC returned a page and total count in about 6 seconds versus 30â€“36 seconds before the cache.
+- Verification: Live cache contains 8,170 matches; both maintenance triggers are installed; the ABC RPC returned a page and total count in about 6 seconds versus 30ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ36 seconds before the cache.
 - Commit(s): none
 
 ## 2026-10-13 - Guard ABC listing against statement timeout
@@ -3498,7 +3732,7 @@
 ## 2026-10-13 - Clarify April-June incentive print statement
 - What: Reworked the Dispatch OPS section so each month is shown once with the eligible roster, pickup result, applicable tier, payout per person, and total team payout. Removed contradictory hidden legacy rows, clarified that team payout is the per-person amount multiplied by three, corrected the stale summary total, and aligned the hidden chart data with the revised payouts.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
-- Verification: HTML tag-balance check passed; `git diff --check` passed; arithmetic check confirmed the payable summary totals â‚¹91,448.55. Browser visual inspection was blocked because the connected Chrome profile was locked by a running browser.
+- Verification: HTML tag-balance check passed; `git diff --check` passed; arithmetic check confirmed the payable summary totals ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹91,448.55. Browser visual inspection was blocked because the connected Chrome profile was locked by a running browser.
 - Commit(s): none
 
 ## 2026-10-08 - Generate local Graphify codebase graph
@@ -3522,7 +3756,7 @@
 ## 2026-10-06 - Add grouped views to Founder Products sales table
 - What: Added an accessible SKU-wise and Productwise selector beside the sales table heading. Productwise removes the recognized color suffix and aggregates by product SKU family and size. Quantities sum across source rows and allocations continue to use total delivered units.
 - Files: `frontend/founder-dashboard.html`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`
-- Verification: Source review confirmed the component-name catalog's color suffixes and the `GLS-FG-303` â†’ `GLS-FG` / `tiffins_580_green` â†’ `tiffins_580` transformation; `git diff --check`. No application tests run.
+- Verification: Source review confirmed the component-name catalog's color suffixes and the `GLS-FG-303` ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ `GLS-FG` / `tiffins_580_green` ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ `tiffins_580` transformation; `git diff --check`. No application tests run.
 - Commit(s): pending
 
 ## 2026-10-06 - Make 550 ml and 750 ml bottle component names explicit
@@ -3586,7 +3820,7 @@
 - Commit(s): pending
 
 ## 2026-10-06 - Diagnose ABC workspace statement timeout
-- What: Confirmed the ABC workspace RPC and both caller signatures were already installed in Supabase; the generic backend error was incorrectly appending the â€œrun SQLâ€ hint to all RPC errors. Traced the timeout risk to PostgREST's 8-second role timeout and heavy temporary-file I/O from the RPC; applied a scoped 8 MB `work_mem` setting to the core ABC query and changed the backend hint to appear only for missing-function/schema-cache errors.
+- What: Confirmed the ABC workspace RPC and both caller signatures were already installed in Supabase; the generic backend error was incorrectly appending the ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“run SQLÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â hint to all RPC errors. Traced the timeout risk to PostgREST's 8-second role timeout and heavy temporary-file I/O from the RPC; applied a scoped 8 MB `work_mem` setting to the core ABC query and changed the backend hint to appear only for missing-function/schema-cache errors.
 - Files: `backend/sql/get_abc_workspace_orders_paginated.sql`, `backend/server.js`, `docs/WORKLOG.md`
 - Verification: Verified both live RPC signatures and the scoped `work_mem=8MB` function setting; `node --check backend/server.js`, `git diff --check`. No app tests run. Post-change execution performance still needs observation under workspace traffic; no full `EXPLAIN ANALYZE` load was run.
 - Commit(s): pending
@@ -3693,7 +3927,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): pending (not committed)
 
 ## 2026-09-11 - CSV/Excel attachments and spreadsheet tasks
-- What: Excel files (`.xlsx`, `.xls`) are now allowed chat attachments, and every allowed attachment - images, PDF, CSV, Excel - can be assigned as a 1:1 task. Caption-less spreadsheet tasks read "assigned you a spreadsheet" / "Spreadsheet task" / "Ã°Å¸â€œÅ  Spreadsheet" and render as the existing file card. Because Windows browsers often send CSV/Excel as `application/octet-stream`, `text/plain` or with no type, both sides now fall back to the file extension: `withKnownType()` in `chat.js` re-types the File before the checks/upload, and multer's `fileFilter` normalises `file.mimetype` via the new pure `chatAttachmentType()` so Storage gets the real type. The allowed-type list moved from `server.js` into `services/chatConversations.js` (`CHAT_ATTACHMENT_TYPES`); the task route no longer does its own type check (the upload filter already restricts). Picker/drop/paste now share `tryStageFile()`. Picker `accept` and the rejection toast/tooltip mention Excel.
+- What: Excel files (`.xlsx`, `.xls`) are now allowed chat attachments, and every allowed attachment - images, PDF, CSV, Excel - can be assigned as a 1:1 task. Caption-less spreadsheet tasks read "assigned you a spreadsheet" / "Spreadsheet task" / "ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¸ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â  Spreadsheet" and render as the existing file card. Because Windows browsers often send CSV/Excel as `application/octet-stream`, `text/plain` or with no type, both sides now fall back to the file extension: `withKnownType()` in `chat.js` re-types the File before the checks/upload, and multer's `fileFilter` normalises `file.mimetype` via the new pure `chatAttachmentType()` so Storage gets the real type. The allowed-type list moved from `server.js` into `services/chatConversations.js` (`CHAT_ATTACHMENT_TYPES`); the task route no longer does its own type check (the upload filter already restricts). Picker/drop/paste now share `tryStageFile()`. Picker `accept` and the rejection toast/tooltip mention Excel.
 - Files: `frontend/js/chat.js`, `backend/services/chatConversations.js`, `backend/server.js`, `backend/test/chatConversations.test.js`, `backend/scripts/test-chat-notify.js`
 - Verification: `node --check` on chat.js, server.js, chatConversations.js; `npm test` 74 passed (3 new `chatAttachmentType` tests); `node scripts/test-chat-notify.js` 112 passed (15 new: untyped `.xlsx` and octet-stream `.csv` staged, assignable and posted with the real type, unchanged size; `.docx` rejected with the new toast; spreadsheet rendering and notification); a throwaway local Express+multer check confirmed a mimetype set in `fileFilter` survives to `req.file` (octet-stream `.xlsx` -> xlsx type, `text/plain` `.csv` -> `text/csv`, `.docx` rejected). Restarted the local server (PID 19656, 13:26), route answers 401. Not exercised with a logged-in upload.
 - Commit(s): none
@@ -3701,9 +3935,9 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 
 
 ## 2026-09-11 - Assign a PDF as a task
-- What: PDFs can now be assigned as tasks from a 1:1 chat, like images: Assign Task stays visible for a staged PDF (still hidden for CSV), the file goes through the same `POST /api/chat/tasks/attachment` route (server check widened to `image/*` or `application/pdf`, kept in sync with the new `isTaskAttachment()` in `chat.js`), and the task shows the existing PDF file card in the thread and Tasks tab. Caption-less file tasks read "assigned you a PDF" / "PDF task" / "Ã°Å¸â€œâ€ž PDF" (images keep "an image" / "Image task" / "Ã°Å¸â€œÂ· Image") via `taskFileLabel()`. PDFs are never shrunk. Task-bubble CSS indent now covers the file card too. No SQL change - the task archive already stores `attachment_path/name/type`.
+- What: PDFs can now be assigned as tasks from a 1:1 chat, like images: Assign Task stays visible for a staged PDF (still hidden for CSV), the file goes through the same `POST /api/chat/tasks/attachment` route (server check widened to `image/*` or `application/pdf`, kept in sync with the new `isTaskAttachment()` in `chat.js`), and the task shows the existing PDF file card in the thread and Tasks tab. Caption-less file tasks read "assigned you a PDF" / "PDF task" / "ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¸ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ PDF" (images keep "an image" / "Image task" / "ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¸ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· Image") via `taskFileLabel()`. PDFs are never shrunk. Task-bubble CSS indent now covers the file card too. No SQL change - the task archive already stores `attachment_path/name/type`.
 - Files: `frontend/js/chat.js`, `frontend/css/chat.css`, `backend/server.js`, `backend/scripts/test-chat-notify.js`
-- Verification: `node --check` on chat.js and server.js; `node scripts/test-chat-notify.js` 97 passed (10 new: PDF shows Assign Task, CSV doesn't; PDF task renders as a file card with "a PDF" heading and "PDF task" row; the PDF is posted unchanged to the task route with the peer as assignee; "Ã°Å¸â€œâ€ž PDF" notification); `npm test` 71 passed. Restarted the local server (now PID 23900, started 13:13) and confirmed the route answers 401. Server-side PDF acceptance not exercised with a logged-in request.
+- Verification: `node --check` on chat.js and server.js; `node scripts/test-chat-notify.js` 97 passed (10 new: PDF shows Assign Task, CSV doesn't; PDF task renders as a file card with "a PDF" heading and "PDF task" row; the PDF is posted unchanged to the task route with the peer as assignee; "ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¸ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ PDF" notification); `npm test` 71 passed. Restarted the local server (now PID 23900, started 13:13) and confirmed the route answers 401. Server-side PDF acceptance not exercised with a logged-in request.
 - Commit(s): none
 
 
@@ -3731,7 +3965,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 
 
 ## 2026-09-11 - Assign a staged chat image as a task
-- What: In a 1:1 thread, staging an image no longer hides Assign Task; clicking it creates a task carrying the image (typed text becomes the task text and may be empty). New `POST /api/chat/tasks/attachment` (multipart, images only, sender must be a conversation member) stores the file under the same `chat-attachments/<conversationId>/` prefix and reuses `chat_messages`' existing attachment columns, then fans out `task:new` like the text route. `chatCore.getTasks()` now adds `attachment_url`; task bubbles and Tasks-tab rows render the thumbnail; caption-less tasks read "an image" / "Image task" / "Ã°Å¸â€œÂ· Image" in notifications. PDF/CSV staging still hides Assign Task; group threads still have no tasks. Upload key-build + multer error mapping extracted into `uploadChatAttachment()` / `chatUploadErrorMessage()`, shared with the attachment-message route. Completed image tasks keep the image reference in `chat_completed_tasks`.
+- What: In a 1:1 thread, staging an image no longer hides Assign Task; clicking it creates a task carrying the image (typed text becomes the task text and may be empty). New `POST /api/chat/tasks/attachment` (multipart, images only, sender must be a conversation member) stores the file under the same `chat-attachments/<conversationId>/` prefix and reuses `chat_messages`' existing attachment columns, then fans out `task:new` like the text route. `chatCore.getTasks()` now adds `attachment_url`; task bubbles and Tasks-tab rows render the thumbnail; caption-less tasks read "an image" / "Image task" / "ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¸ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· Image" in notifications. PDF/CSV staging still hides Assign Task; group threads still have no tasks. Upload key-build + multer error mapping extracted into `uploadChatAttachment()` / `chatUploadErrorMessage()`, shared with the attachment-message route. Completed image tasks keep the image reference in `chat_completed_tasks`.
 - Files: `backend/server.js`, `backend/services/chatCore.js`, `backend/sql/add_chat_completed_task_attachments.sql` (new), `backend/sql/create_chat_completed_tasks.sql`, `frontend/js/chat.js`, `frontend/css/chat.css`, `backend/scripts/test-chat-notify.js`
 - **Manual SQL (Supabase SQL editor), in this order:** 0) `add_chat_message_attachments.sql` if not already live (both image tasks and the updated function need `chat_messages.attachment_*`; it was already live on 2026-09-11, and the file now uses `add column if not exists` so re-running is harmless); 1) `add_chat_completed_task_attachments.sql`; 2) the `create or replace function complete_chat_task` block from `create_chat_completed_tasks.sql`. Reverse order breaks every task completion. App code does not depend on either - until they run, image tasks work but archive without the image.
 - Verification: `node --check` on server.js / chatCore.js / chat.js; loaded `server.js` and confirmed the route is registered; `npm test` (66 passed); `node scripts/test-chat-notify.js` (60 passed, 17 new: thread + Tasks-tab rendering, Assign Task shown for image / hidden for PDF, FormData contents, caption-less notification text). Not exercised against live Supabase/Storage.
@@ -3931,7 +4165,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): not committed
 
 ## 2026-09-15 - Reconcile latest Kwikengage exports
-- What: Compared the latest agent-report and CSAT CSVs against the 14 Sep Team Performance output and live COD facts. Confirmed Assigned and FRT already match the native report; identified Resolved as a boolean-versus-resolution-timestamp mismatch and CSAT as an importer/join-key issue. Glasafe COD values are sourced from order facts and are not comparable to Kwikengageâ€™s COD section.
+- What: Compared the latest agent-report and CSAT CSVs against the 14 Sep Team Performance output and live COD facts. Confirmed Assigned and FRT already match the native report; identified Resolved as a boolean-versus-resolution-timestamp mismatch and CSAT as an importer/join-key issue. Glasafe COD values are sourced from order facts and are not comparable to KwikengageÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s COD section.
 - Files: `tellephant-logs-agent_report-bM9vE.csv`, `tellephant-logs-csatRatingBulkExport-wZTZi.csv`, `backend/sql/get_team_performance_dashboard.sql`, `backend/scripts/sync.js`, `docs/WORKLOG.md`
 - Verification: CSV aggregation for 2026-09-14; read-only Supabase checks of report-order COD attribution; no code, SQL, or data reimport executed.
 - Commit(s): not committed
@@ -3998,7 +4232,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): not committed (user to push)
 
 ## 2026-09-07 - Review repository for production and security risks
-- What: Reviewed the current codebase using the repositoryâ€™s code-review workflow and documented the highest-confidence production, security, and maintainability risks. The review focused on upload handling, admin workspace visibility, assignment logic, auth hardening, and unsafe error rendering.
+- What: Reviewed the current codebase using the repositoryÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s code-review workflow and documented the highest-confidence production, security, and maintainability risks. The review focused on upload handling, admin workspace visibility, assignment logic, auth hardening, and unsafe error rendering.
 - Files: `backend/server.js`, `backend/sql`, `frontend/work.html`, `frontend/report.html`, `docs/WORKLOG.md`
 - Verification: Repository inspected via the code-review agent; no code changes or tests were run because this task was a read-only review.
 - Commit(s): 028e071 Add Vercel deploy configuration
@@ -4070,7 +4304,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-09-03 - Simplify employee roles
-- What: Reduced the employee role model to `ADMIN` and `NON_ADMIN` (shown as â€œNon-Adminâ€), while keeping designation independently editable. Legacy `CS`/`OPS` values are normalized during rollout and no longer determine workspace edit scope.
+- What: Reduced the employee role model to `ADMIN` and `NON_ADMIN` (shown as ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Non-AdminÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â), while keeping designation independently editable. Legacy `CS`/`OPS` values are normalized during rollout and no longer determine workspace edit scope.
 - Files: `backend/server.js`, `backend/scripts/manage-user.js`, `backend/sql/normalize_employee_roles.sql`, `frontend/users.html`, `docs/WORKLOG.md`
 - Verification: `node --check backend/server.js`; `node --check backend/scripts/manage-user.js`; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
@@ -4100,55 +4334,55 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Update Dispatch payout tiers
-- What: Updated Dispatch OPS rewards to below 90% = â‚¹0, 90â€“95% = 50%/â‚¹1,000, 95â€“98% = 70%/â‚¹1,400, and 98%+ = 100%/â‚¹2,000. May now pays â‚¹1,000 per person; OPS total is â‚¹9,000 and grand payable total is â‚¹91,448.55.
+- What: Updated Dispatch OPS rewards to below 90% = ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹0, 90ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ95% = 50%/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹1,000, 95ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ98% = 70%/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹1,400, and 98%+ = 100%/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹2,000. May now pays ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹1,000 per person; OPS total is ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹9,000 and grand payable total is ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹91,448.55.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: jsdom Dispatch payout and total check; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Correct below-90 Dispatch eligibility
-- What: Applied the clarified Dispatch rule that rates below 90% receive no incentive. Aprilâ€™s 88.69% is now â‚¹0 per person; May remains â‚¹1,400 and June â‚¹2,000 per person. Updated OPS total to â‚¹10,200 and grand payable total to â‚¹92,648.55.
+- What: Applied the clarified Dispatch rule that rates below 90% receive no incentive. AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s 88.69% is now ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹0 per person; May remains ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹1,400 and June ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹2,000 per person. Updated OPS total to ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹10,200 and grand payable total to ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹92,648.55.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: jsdom Dispatch payout and total check; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Replace diagram charts with Dispatch table
-- What: Hid the SVG diagram charts and added a Dispatch OPS calculation table matching the ABC and COD table format, with each personâ€™s monthly pickup rate and payout.
+- What: Hid the SVG diagram charts and added a Dispatch OPS calculation table matching the ABC and COD table format, with each personÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s monthly pickup rate and payout.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: jsdom table/visibility/content check; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Add ABC and COD payout charts
-- What: Added compact ABC direct-payout and COD direct-C2P payout charts for Aprilâ€“June, with each team member represented and the existing tables retained for exact figures.
+- What: Added compact ABC direct-payout and COD direct-C2P payout charts for AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune, with each team member represented and the existing tables retained for exact figures.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: jsdom chart/label/value check; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Add Dispatch OPS payout chart
-- What: Added a compact monthly chart for Anal Kanti Roy, Sujit Mahanta, and Nishant Singh showing the Aprilâ€“June pickup rates and per-person payouts.
+- What: Added a compact monthly chart for Anal Kanti Roy, Sujit Mahanta, and Nishant Singh showing the AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune pickup rates and per-person payouts.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: jsdom chart/label/value check; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Simplify incentive section labels
-- What: Removed the generic â€œEarlier-quarter rules appliedâ€ heading and labeled the main sections ABC, DISPATCH OPS, and COD, with a separate payable summary retained for totals.
+- What: Removed the generic ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Earlier-quarter rules appliedÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â heading and labeled the main sections ABC, DISPATCH OPS, and COD, with a separate payable summary retained for totals.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: jsdom heading/content check; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Apply progressive ABC incentive bands
-- What: Corrected ABC from whole-sale slab rates to progressive bands: â‚¹225,000 at 2%, next â‚¹100,000 at 3%, next â‚¹125,000 at 4%, and the balance above â‚¹450,000 at 5%. Full generated incentives are paid directly with no pool; ABC quarter total is â‚¹79,808.55 and grand payable total is â‚¹97,748.55 after the corrected Dispatch tiers.
+- What: Corrected ABC from whole-sale slab rates to progressive bands: ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹225,000 at 2%, next ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹100,000 at 3%, next ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹125,000 at 4%, and the balance above ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹450,000 at 5%. Full generated incentives are paid directly with no pool; ABC quarter total is ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹79,808.55 and grand payable total is ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹97,748.55 after the corrected Dispatch tiers.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: Integer-paise arithmetic reconciliation; jsdom structure and key-value checks; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Remove ABC pool and use carrier pickup matching
-- What: Removed ABC pooling so each agent receives their full generated amount directly. Recalculated Aprilâ€“June Dispatch using Shopify creation time, Delhivery pickup date first, and Shiprocket pickup fallback; unmatched orders were excluded.
+- What: Removed ABC pooling so each agent receives their full generated amount directly. Recalculated AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune Dispatch using Shopify creation time, Delhivery pickup date first, and Shiprocket pickup fallback; unmatched orders were excluded.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: Read-only live Shopify/Delhivery/Shiprocket match; jsdom structure and key-value checks; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Recalculate dispatch pickup rate
-- What: Recalculated Aprilâ€“June Dispatch performance using non-cancelled orders picked up within 48 hours of order creation divided by non-cancelled orders created. The revised monthly rates are April 1.96%, May 1.94%, and June 0.18%; OPS payout remains â‚¹0 per person each month.
+- What: Recalculated AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune Dispatch performance using non-cancelled orders picked up within 48 hours of order creation divided by non-cancelled orders created. The revised monthly rates are April 1.96%, May 1.94%, and June 0.18%; OPS payout remains ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹0 per person each month.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: Read-only live `report_order_facts` query with IST month boundaries; jsdom structure and key-value checks; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
@@ -4166,21 +4400,21 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-31 - Add director signature field
-- What: Added a dedicated Director's Signature line with name and date fields below the Aprilâ€“June incentive summary, and relabeled the COD C2P column as a direct payout.
+- What: Added a dedicated Director's Signature line with name and date fields below the AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune incentive summary, and relabeled the COD C2P column as a direct payout.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
 - Verification: jsdom check confirmed the signature block, label, direct-C2P header, Sweta row, and revised total; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
-## 2026-08-31 - Correct Aprilâ€“June incentive statement
-- What: Added Sweta Thapa to the Aprilâ€“June ABC roster and recalculated the three-person pool shares and quarterly totals. Updated COD so RTO-tier eligibility affects only the tier payout while C2P is paid directly even when the RTO criteria are not met.
+## 2026-08-31 - Correct AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune incentive statement
+- What: Added Sweta Thapa to the AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune ABC roster and recalculated the three-person pool shares and quarterly totals. Updated COD so RTO-tier eligibility affects only the tier payout while C2P is paid directly even when the RTO criteria are not met.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
-- Verification: Read-only Sweta ABC report lookup for Aprilâ€“June 2026; jsdom structure and arithmetic reconciliation; `git diff --check`
+- Verification: Read-only Sweta ABC report lookup for AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune 2026; jsdom structure and arithmetic reconciliation; `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
-## 2026-08-31 - Add Aprilâ€“June incentive statement
-- What: Added a print-ready A4 HTML statement for the Aprilâ€“June 2026 earlier-quarter incentive programme, including the pool-based ABC rules, dispatch-only OPS results, COD eligibility results, per-person monthly calculations, and quarter totals. The calculation was reconciled against live ABC Team, Team Performance, COD Team, and Founder Dashboard report data; the existing Julyâ€“September rule sheet was left unchanged.
+## 2026-08-31 - Add AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune incentive statement
+- What: Added a print-ready A4 HTML statement for the AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune 2026 earlier-quarter incentive programme, including the pool-based ABC rules, dispatch-only OPS results, COD eligibility results, per-person monthly calculations, and quarter totals. The calculation was reconciled against live ABC Team, Team Performance, COD Team, and Founder Dashboard report data; the existing JulyÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œSeptember rule sheet was left unchanged.
 - Files: `incentive-apr-may-jun-2026-print.html`, `docs/WORKLOG.md`
-- Verification: Read-only live report pull for Aprilâ€“June 2026; jsdom HTML structure and integer-paise reconciliation; `npm.cmd test` (55 passing); `git diff --check`
+- Verification: Read-only live report pull for AprilÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œJune 2026; jsdom HTML structure and integer-paise reconciliation; `npm.cmd test` (55 passing); `git diff --check`
 - Commit(s): 028e071 Add Vercel deploy configuration
 
 ## 2026-08-29 - Exclude Shopify rows marked Delhivery
@@ -4262,37 +4496,37 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): pending commit in this working tree
 
 ## 2026-08-26 - Update ABC incentive slabs
-- What: Changed the ABC progressive incentive ladder to pay 0% through â‚¹3.5 lakh ex-GST, then 1% from â‚¹3.5â€“â‚¹7.5 lakh, while retaining the 2%, 3%, and 5% higher bands. Updated the admin report wording and printable incentive brief to match.
+- What: Changed the ABC progressive incentive ladder to pay 0% through ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹3.5 lakh ex-GST, then 1% from ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹3.5ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹7.5 lakh, while retaining the 2%, 3%, and 5% higher bands. Updated the admin report wording and printable incentive brief to match.
 - Files: `backend/services/incentiveEngine.js`, `backend/sql/incentive_engine_settings.sql`, `backend/test/incentiveEngine.test.js`, `frontend/report.html`, `incentive-structure-print.html`
 - Verification: `node --check services/incentiveEngine.js`; `node --check test/incentiveEngine.test.js`; `npm.cmd test` (55 passing); `git diff --check`
 - Commit(s): pending in working tree
 
 ## 2026-08-25 - Update OPS + NDR/RTO incentive ladder
-- What: Updated the OPS + NDR/RTO incentive structure to use RTO bands up to 3%, 4%, 6%, 8%, and 10%, with pools of â‚¹20,000, â‚¹16,000, â‚¹12,000, â‚¹8,000, â‚¹4,000, and â‚¹0 above 10%. Kept the change scoped to the OPS + NDR/RTO ladder.
+- What: Updated the OPS + NDR/RTO incentive structure to use RTO bands up to 3%, 4%, 6%, 8%, and 10%, with pools of ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹20,000, ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹16,000, ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹12,000, ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹8,000, ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹4,000, and ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹0 above 10%. Kept the change scoped to the OPS + NDR/RTO ladder.
 - Files: `incentive-structure-print.html`, `backend/services/incentiveEngine.js`, `backend/sql/incentive_engine_settings.sql`, `backend/test/incentiveEngine.test.js`
 - Verification: `npm.cmd test` (54 passing); OPS + NDR/RTO boundary and per-agent split tests
 - Commit(s): pending in working tree
 
 ## 2026-08-13 - Fix Incentive Engine settings buttons and range save
-- What: Changed Incentive Engine Load and Save buttons to the light ghost style. Settings saves now validate and upsert the identical settings payload across every month in the selected 1â€“6 month range, while preserving the single-month fallback payload.
+- What: Changed Incentive Engine Load and Save buttons to the light ghost style. Settings saves now validate and upsert the identical settings payload across every month in the selected 1ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ6 month range, while preserving the single-month fallback payload.
 - Files: `backend/server.js`, `frontend/report.html`
 - Verification: `node --check backend/server.js`; `npm test` (54 passing); inline report script syntax check; static checks confirmed ghost buttons and range payloads
 - Commit(s): pending in working tree
 
 ## 2026-08-13 - Switch OPS + NDR/RTO to fixed monthly pools
-- What: Replaced the quarterly-base Ã— factor calculation with a six-band fixed monthly pool ladder: â‚¹15,000 / â‚¹12,000 / â‚¹9,000 / â‚¹6,000 / â‚¹3,000 / â‚¹0 for RTO thresholds Ã¢â€°Â¤1.5% / Ã¢â€°Â¤2% / Ã¢â€°Â¤2.5% / Ã¢â€°Â¤3% / Ã¢â€°Â¤3.5% / above 3.5%. The selected pool is split equally among the assigned OPS + NDR/RTO agents; legacy base/factor keys remain for compatibility but are no longer used or shown.
+- What: Replaced the quarterly-base ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â factor calculation with a six-band fixed monthly pool ladder: ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹15,000 / ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹12,000 / ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹9,000 / ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹6,000 / ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹3,000 / ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹0 for RTO thresholds ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¤1.5% / ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¤2% / ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¤2.5% / ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¤3% / ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¤3.5% / above 3.5%. The selected pool is split equally among the assigned OPS + NDR/RTO agents; legacy base/factor keys remain for compatibility but are no longer used or shown.
 - Files: `backend/services/incentiveEngine.js`, `backend/sql/incentive_engine_settings.sql`, `frontend/report.html`, `backend/test/incentiveEngine.test.js`
 - Verification: `node --check backend/server.js`; `npm test` (54 passing); inline report script syntax check; OPS pool boundary and per-agent split tests
 - Commit(s): pending in working tree
 
 ## 2026-08-13 - Add progressive ABC slabs and six-band COD ladder
-- What: ABC now removes configurable GST first and calculates each agent's own delivered sales progressively across â‚¹5L/â‚¹7.5L/â‚¹10L/â‚¹13L marginal slabs at 0.5%/1%/2%/3%/5%. COD confirmation rates now use the six-band 3%/4%/6%/8%/10% RTO ladder with â‚¹12/â‚¹10/â‚¹7/â‚¹4/â‚¹2/â‚¹0 rates; direct per-agent C2P payouts remain unchanged.
+- What: ABC now removes configurable GST first and calculates each agent's own delivered sales progressively across ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹5L/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹7.5L/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹10L/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹13L marginal slabs at 0.5%/1%/2%/3%/5%. COD confirmation rates now use the six-band 3%/4%/6%/8%/10% RTO ladder with ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹12/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹10/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹7/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹4/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹2/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹0 rates; direct per-agent C2P payouts remain unchanged.
 - Files: `backend/services/incentiveEngine.js`, `backend/sql/incentive_engine_settings.sql`, `frontend/report.html`, `backend/test/incentiveEngine.test.js`
 - Verification: `node --check backend/server.js`; `npm test` (53 passing); inline report script syntax check; progressive/GST boundary tests and COD ladder tests
 - Commit(s): pending in working tree
 
 ## 2026-08-13 - Pay C2P directly to completing agents
-- What: Separated C2P from the CSAT-gated COD confirmation pool. Each assigned agent now receives `cod_c2p_rate Ã— their own C2P count` directly, regardless of CSAT or other gates; only the confirmation portion remains subject to the CSAT factor and roster split. The Incentive Engine table now shows confirmation share, C2P count, direct C2P money, and total payout per agent.
+- What: Separated C2P from the CSAT-gated COD confirmation pool. Each assigned agent now receives `cod_c2p_rate ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â their own C2P count` directly, regardless of CSAT or other gates; only the confirmation portion remains subject to the CSAT factor and roster split. The Incentive Engine table now shows confirmation share, C2P count, direct C2P money, and total payout per agent.
 - Files: `backend/services/incentiveEngine.js`, `frontend/report.html`
 - Verification: Focused direct-C2P payout assertion; `node --check backend/server.js`; `npm test` (47 passing); inline report script syntax check
 - Commit(s): pending in working tree
@@ -4310,13 +4544,13 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): pending in working tree
 
 ## 2026-08-13 - Fix monthly OPS RTO cohort date
-- What: Incentive Engine OPS + NDR/RTO RTO% now uses `report_order_facts.order_date_ist` for the selected month and the canonical `journey_rto` flag, instead of borrowing the OFD reportâ€™s `ofd_date` cohort. This fixes months such as May that had no May OFD dates but did have May orders and RTO outcomes.
+- What: Incentive Engine OPS + NDR/RTO RTO% now uses `report_order_facts.order_date_ist` for the selected month and the canonical `journey_rto` flag, instead of borrowing the OFD reportÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s `ofd_date` cohort. This fixes months such as May that had no May OFD dates but did have May orders and RTO outcomes.
 - Files: `backend/server.js`, `frontend/report.html`
 - Verification: Live read-only May 2026 comparison (485 RTO / 9,407 orders = 5.15%); inline report script syntax check; `node --check backend/server.js`; `npm test` (47 passing)
 - Commit(s): pending in working tree
 
 ## 2026-08-13 - Correct OPS + NDR/RTO quarterly incentive calculation
-- What: Changed the OPS + NDR/RTO base from a monthly per-agent amount to a shared â‚¹40,000 quarterly pool. The engine now divides it by 3 for the month, applies the actual monthâ€™s RTO target-band factor, and splits the resulting monthly pool across that monthâ€™s assigned agents. The card now shows actual RTO%, RTO/OFD counts, selected target band, factor, and calculation.
+- What: Changed the OPS + NDR/RTO base from a monthly per-agent amount to a shared ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹40,000 quarterly pool. The engine now divides it by 3 for the month, applies the actual monthÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s RTO target-band factor, and splits the resulting monthly pool across that monthÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s assigned agents. The card now shows actual RTO%, RTO/OFD counts, selected target band, factor, and calculation.
 - Files: `backend/services/incentiveEngine.js`, `frontend/report.html`
 - Verification: Quarterly/monthly/agent split and target-band assertion; inline report script syntax check; `node --check backend/server.js`; `npm test` (47 passing)
 - Commit(s): pending in working tree
@@ -4328,7 +4562,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): pending in working tree
 
 ## 2026-08-13 - Add Incentive Engine agent removal
-- What: Added Remove actions beside Incentive Engine agents, wired to the existing Team Performance assignment delete flow. Assignment IDs now pass through incentive calculations so removal targets the selected monthâ€™s assignment.
+- What: Added Remove actions beside Incentive Engine agents, wired to the existing Team Performance assignment delete flow. Assignment IDs now pass through incentive calculations so removal targets the selected monthÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s assignment.
 - Files: `backend/services/incentiveEngine.js`, `frontend/report.html`
 - Verification: Inline report script syntax check; `node --check backend/server.js`; `npm test` (47 passing)
 - Commit(s): pending in working tree
@@ -4340,19 +4574,19 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): pending in working tree
 
 ## 2026-08-12 - Restore full breakup text, drop per-agent table for OPS+NDR/CS+COD
-- What: ABC's formula box now spells out each agent's own calculation line by line (e.g. "Riya: â‚¹8,20,000 Ã— 5% = â‚¹41,000") instead of deferring to "see table below" â€” the per-agent table stays too since ABC is individually targeted. For OPS+NDR and CS+COD, removed the per-agent name/share table and the "Agents / Per agent" stat row entirely (per feedback that those two are pool-level, not individual, and don't need agent names) â€” the card now shows just the pool badge, the calculation formula, and the target ladder.
+- What: ABC's formula box now spells out each agent's own calculation line by line (e.g. "Riya: ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹8,20,000 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â 5% = ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹41,000") instead of deferring to "see table below" ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the per-agent table stays too since ABC is individually targeted. For OPS+NDR and CS+COD, removed the per-agent name/share table and the "Agents / Per agent" stat row entirely (per feedback that those two are pool-level, not individual, and don't need agent names) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the card now shows just the pool badge, the calculation formula, and the target ladder.
 - Files: `frontend/report.html`
 - Verification: `node -e` rendering of the ABC formula against a two-agent example; inline `<script>` extraction + `node --check`; `npm test` (47 passing); `node -e "require('./server.js')"` load check.
 - Commit(s): pending in working tree
 
 ## 2026-08-12 - ABC incentive: each agent hits their own slab target, not a shared team total
-- What: Changed ABC from "one slab picked off the combined team total, then split by contribution" to each agent's own delivered net sales (cancelled/RTO excluded, unchanged) being checked against the slab thresholds independently â€” one agent's strong month no longer inflates or dilutes a teammate's slab. Removed the now-unused whole-company `get_abc_team_report_v2` call and `abcReport` plumbing since each agent's own RPC result is the only input needed. Report card now shows a 4-column table (agent, own net sales, slab hit, share) and a per-agent target ladder highlighting every slab actually reached that month.
+- What: Changed ABC from "one slab picked off the combined team total, then split by contribution" to each agent's own delivered net sales (cancelled/RTO excluded, unchanged) being checked against the slab thresholds independently ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â one agent's strong month no longer inflates or dilutes a teammate's slab. Removed the now-unused whole-company `get_abc_team_report_v2` call and `abcReport` plumbing since each agent's own RPC result is the only input needed. Report card now shows a 4-column table (agent, own net sales, slab hit, share) and a per-agent target ladder highlighting every slab actually reached that month.
 - Files: `backend/services/incentiveEngine.js`, `backend/server.js`, `frontend/report.html`
-- Verification: `node -e` checks confirming two agents on the same roster land in different slabs based purely on their own sales (e.g. â‚¹8.2L â†’ 5% slab, â‚¹2.6L â†’ 2% slab, same month); `npm test` (47 passing); inline `<script>` extraction + `node --check`; `node -e "require('./server.js')"` load check.
+- Verification: `node -e` checks confirming two agents on the same roster land in different slabs based purely on their own sales (e.g. ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹8.2L ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 5% slab, ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹2.6L ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 2% slab, same month); `npm test` (47 passing); inline `<script>` extraction + `node --check`; `node -e "require('./server.js')"` load check.
 - Commit(s): pending in working tree
 
 ## 2026-08-12 - Add pool calculation breakdown to Incentive Engine cards
-- What: Added a visible "how this pool was calculated" formula line to every Incentive Engine card, e.g. ABC "â‚¹6,00,000 net sales Ã— 3% slab = â‚¹18,000 pool", OPS+NDR "â‚¹10,000 base/agent Ã— 90% RTO factor = â‚¹9,000/agent Ã— 4 agents = â‚¹36,000 pool", and CS+COD's two-step "(â‚¹10 Ã— 1,000 confirmations) + (â‚¹30 Ã— 50 C2P) = â‚¹11,500 generated" then "Ã— 75% CSAT factor = â‚¹8,625 pool" (making the â‚¹30/conversion explicit). Backend now returns the raw inputs (`baseRate`, `totalCodConfirmed`, `c2pCount`, `c2pRate`) needed to render the formula instead of only the final numbers.
+- What: Added a visible "how this pool was calculated" formula line to every Incentive Engine card, e.g. ABC "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹6,00,000 net sales ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â 3% slab = ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹18,000 pool", OPS+NDR "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹10,000 base/agent ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â 90% RTO factor = ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹9,000/agent ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â 4 agents = ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹36,000 pool", and CS+COD's two-step "(ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹10 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â 1,000 confirmations) + (ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹30 ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â 50 C2P) = ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹11,500 generated" then "ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â 75% CSAT factor = ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹8,625 pool" (making the ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹30/conversion explicit). Backend now returns the raw inputs (`baseRate`, `totalCodConfirmed`, `c2pCount`, `c2pRate`) needed to render the formula instead of only the final numbers.
 - Files: `backend/services/incentiveEngine.js`, `frontend/report.html`
 - Verification: `node -e` checks on the new `baseRate`/`totalCodConfirmed`/`c2pCount`/`c2pRate` fields and rendered formula strings; `npm test` (47 passing); inline `<script>` extraction + `node --check`; `node -e "require('./server.js')"` load check.
 - Commit(s): pending in working tree
@@ -4364,13 +4598,13 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): pending in working tree
 
 ## 2026-08-12 - Fix Incentive Engine CSAT threshold and rebuild settings UI as plain-language rules
-- What: Found and fixed a real bug where the CSAT Ã¢â€°Â¥4.5 â†’ 100%-payout threshold was hardcoded in `computeCsCodIncentive` instead of read from settings (added `csat_band1_min` column/default/field so all four CSAT numbers are now genuinely editable). Rewrote the settings form from a flat grid of cryptic field names (`csat_band2_min`, `factor_band1`, ...) into grouped, plain-English rule rows ("CSAT at or above 4.5 â†’ 100% of pool paid out"). Added a target-vs-achieved ladder to each report card (ABC sales slabs, OPS+NDR RTO% bands, COD RTO% rate bands, CSAT payout bands) so the current month's achieved metric and which threshold row it hit are both visible, highlighting the active row.
+- What: Found and fixed a real bug where the CSAT ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â°ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¥4.5 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 100%-payout threshold was hardcoded in `computeCsCodIncentive` instead of read from settings (added `csat_band1_min` column/default/field so all four CSAT numbers are now genuinely editable). Rewrote the settings form from a flat grid of cryptic field names (`csat_band2_min`, `factor_band1`, ...) into grouped, plain-English rule rows ("CSAT at or above 4.5 ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ 100% of pool paid out"). Added a target-vs-achieved ladder to each report card (ABC sales slabs, OPS+NDR RTO% bands, COD RTO% rate bands, CSAT payout bands) so the current month's achieved metric and which threshold row it hit are both visible, highlighting the active row.
 - Files: `backend/services/incentiveEngine.js`, `backend/sql/incentive_engine_settings.sql`, `frontend/report.html`
 - Verification: `node -e` checks confirming `csat_band1_min` now drives the 100%/75% split from settings (previously always hardcoded true); `npm test` (47 passing); inline `<script>` extraction + `node --check` for syntax; `node -e "require('./server.js')"` load check.
 - Commit(s): pending in working tree
 
 ## 2026-08-12 - Fix Incentive Engine readability and COD field mismatch
-- What: Fixed the "Pool: â‚¹..." badge rendering white-on-white (it reused `.pill`, which is styled for the dark hero banner, not light panel cards), added a `.incentive-pill`/`.incentive-field` style pair, applied `report-table` styling to the previously-unstyled per-agent share table, wrapped each month block in a `.panel` for visual consistency, and fixed cramped From/To month and settings-form labels to match the existing `tpCustomDates` label pattern. Also fixed a backend bug where `computeIncentiveMonth` read nonexistent field names (`codRtoPct`, `codConfirmed`, etc.) off `get_cod_team_report_v2`'s response instead of its actual `rtoPct`/`totalCodConfirmed`/`c2p` fields, which silently zeroed out COD-RTO-tier revenue in the CS+COD pool every month. Verified the equal per-agent split was already dynamic on actual roster headcount (tested 2-agent vs 4-agent OPS/NDR rosters) â€” no change needed there.
+- What: Fixed the "Pool: ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹..." badge rendering white-on-white (it reused `.pill`, which is styled for the dark hero banner, not light panel cards), added a `.incentive-pill`/`.incentive-field` style pair, applied `report-table` styling to the previously-unstyled per-agent share table, wrapped each month block in a `.panel` for visual consistency, and fixed cramped From/To month and settings-form labels to match the existing `tpCustomDates` label pattern. Also fixed a backend bug where `computeIncentiveMonth` read nonexistent field names (`codRtoPct`, `codConfirmed`, etc.) off `get_cod_team_report_v2`'s response instead of its actual `rtoPct`/`totalCodConfirmed`/`c2p` fields, which silently zeroed out COD-RTO-tier revenue in the CS+COD pool every month. Verified the equal per-agent split was already dynamic on actual roster headcount (tested 2-agent vs 4-agent OPS/NDR rosters) ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no change needed there.
 - Files: `frontend/report.html`, `backend/services/incentiveEngine.js`
 - Verification: `node -e` boundary/headcount sanity checks against `incentiveEngine.js`; `npm test` (47 passing); `node -e "require('./server.js')"` load check.
 - Commit(s): pending in working tree
@@ -4544,7 +4778,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): (pending commit in this working tree)
 
 ## 2026-07-20 - Verify live June AOV formula mismatch
-- What: Compared live June P&L RPC values against both AOV formulas. Confirmed delivered sales of â‚¹15,095,610.82 divided by 9,365 delivered orders gives â‚¹1,611.92, while the dashboard's â‚¹1,567.83 exactly matches the old total-sales-net divided by net-orders formula, indicating the updated backend calculation is not yet deployed.
+- What: Compared live June P&L RPC values against both AOV formulas. Confirmed delivered sales of ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹15,095,610.82 divided by 9,365 delivered orders gives ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹1,611.92, while the dashboard's ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹1,567.83 exactly matches the old total-sales-net divided by net-orders formula, indicating the updated backend calculation is not yet deployed.
 - Files: `backend/services/founderMetrics.js`, `backend/sql/founder_dashboard_pnl.sql`, `docs/WORKLOG.md`
 - Verification: Read-only live `get_founder_pnl_dashboard` call for 2026-06-01 through 2026-06-30 and direct calculation of old and corrected formulas
 - Commit(s): (pending commit in this working tree)
@@ -4766,7 +5000,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): (pending commit in this working tree)
 
 ## 2026-07-06 - Harden founder SKU quantity parsing
-- What: Updated the founder Products and P&L SQL parsers so Shopify line item quantities accept `x`, uppercase `X`, and the multiplication symbol `Ã—` consistently. This prevents valid rows from falling into the unparsed path and keeps product counts plus packaging buckets aligned.
+- What: Updated the founder Products and P&L SQL parsers so Shopify line item quantities accept `x`, uppercase `X`, and the multiplication symbol `ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â` consistently. This prevents valid rows from falling into the unparsed path and keeps product counts plus packaging buckets aligned.
 - Files: `backend/sql/founder_dashboard_pnl.sql`, `backend/sql/founder_dashboard_products.sql`, `docs/WORKLOG.md`
 - Verification: targeted source review of both `regexp_match` parsers; `npm.cmd test` from `backend`; `git diff --check -- backend/sql/founder_dashboard_pnl.sql backend/sql/founder_dashboard_products.sql docs/WORKLOG.md`
 - Commit(s): (pending commit in this working tree)
@@ -5018,7 +5252,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): (pending commit in this working tree)
 
 ## 2026-07-22 - Exclude terminal RTO orders from transit thresholds
-- What: Restricted RTO transit-day filtering to RTO orders whose normalized status is in transit or returning, while leaving All Transit visibility unchanged. Updated the workspace card display so canonical terminal RTO rows read â€œRTO Deliveredâ€ and no longer accrue transit-day messaging.
+- What: Restricted RTO transit-day filtering to RTO orders whose normalized status is in transit or returning, while leaving All Transit visibility unchanged. Updated the workspace card display so canonical terminal RTO rows read ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“RTO DeliveredÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â and no longer accrue transit-day messaging.
 - Files: `backend/sql/get_workspace_orders_paginated.sql`, `backend/server.js`, `frontend/work.html`, `backend/scripts/test-work-ui.js`, `docs/WORKLOG.md`
 - Verification: `node scripts/test-work-ui.js` (56 passed); `npm.cmd test` from `backend/` (44 passed); `git diff --check`.
 - Commit(s): (pending commit in this working tree)
@@ -5346,7 +5580,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Commit(s): pending in working tree
 
 ## 2026-11-02 - Protect influencer history route ordering
-- What: Confirmed the history endpoint is registered before `/api/influencers/:id` and added a regression assertion. â€œInvalid creator IDâ€ on the history dialog indicates a stale backend process or deployment serving the old route map.
+- What: Confirmed the history endpoint is registered before `/api/influencers/:id` and added a regression assertion. ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“Invalid creator IDÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â on the history dialog indicates a stale backend process or deployment serving the old route map.
 - Files: `backend/test/influencerFrontend.test.js`, `docs/WORKLOG.md`
 - Verification: focused history/page tests passed (2/2); syntax and diff checks passed.
 - Commit(s): pending in working tree
@@ -5441,7 +5675,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Verification: Read-only table/column inspection after the migration. No app server was started, and no push or deployment was performed.
 - Files: `backend/services/influencerCore.js`, `CLAUDE.md`, `docs/WORKLOG.md`
 ## 2026-11-05 - Add explicit Founder decision details action
-- What: Changed the Founder Decision Dashboard work title from a link-style click target to plain work-name text with a clearly labeled â€œView detailsâ€ button. The button opens the same deal detail dialog.
+- What: Changed the Founder Decision Dashboard work title from a link-style click target to plain work-name text with a clearly labeled ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“View detailsÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â button. The button opens the same deal detail dialog.
 - Verification: `git diff --check` passed; no server was started.
 - Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`
 ## 2026-11-05 - Add Creator List filters and export
@@ -5649,7 +5883,7 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Verification: focused Approach/Execution regressions passed; full `influencerCore` and frontend run completed with 157 passed, 15 failed, and 6 skipped. Failures include stale/lazy-stage UI expectations and unrelated existing workflow assertions; see the test output before rollout. No live database change or deployment.
 # 2026-12-22 - Creator Work List payload and assignment search
 
-- Used the supplied Render HAR as the baseline: Work List 1.30â€“1.34s and 145 KB decoded; assignment options 3 pages at 0.69â€“0.84s each; payment summary 0.72â€“0.81s; offers 0.48â€“0.56s.
+- Used the supplied Render HAR as the baseline: Work List 1.30ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ1.34s and 145 KB decoded; assignment options 3 pages at 0.69ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ0.84s each; payment summary 0.72ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ0.81s; offers 0.48ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ0.56s.
 - Removed startup prefetch of the assignment directory. The assignment picker now loads its first page only when opened and supports server-side name/Instagram search. Assignment eligibility and merged-profile exclusions remain enforced by the normalized profile query.
 - Removed legacy `work_data` from Work List row responses because the page already resolves its snapshot for status and only selected Work Details loads full data. Started assignment-interval and unread-notification reads concurrently with independent Work List enrichment queries.
 - Validation: Node syntax checks and `git diff --check` passed. Focused assignment and Creator directory checks passed (4/4). Other pre-existing frontend failures are outside these modified paths. No production deployment; post-change Render timings are therefore unavailable.
@@ -5780,10 +6014,202 @@ Append-only, newest entry first. Per `CLAUDE.md`'s Worklog protocol: after each 
 - Verification: `npm run check:text-encoding`; `git diff --check`. No database, deployment, push or browser actions.
 - Commit(s): None.
 
+## 2026-12-28 - Require AD Rights duration in Approach
+- What: Approach now displays and requires a positive AD Rights duration for Included and Bifurcated selections. Bifurcated rights continue to require and record a monthly rate; the quotation summary shows duration and monthly calculation, while incomplete drafts remain allowed.
+- Files: `frontend/influencer-followup.html`, `backend/services/influencerCore.js`, `PROJECT_BRAIN.md`, `docs/creator-followups/29-CREATOR-QUOTATION-UPGRADE.md`, `docs/WORKLOG.md`.
+- Verification: Reviewed the versioned terms persistence path and confirmed duration already resides in `approach_payload.commercial_terms`; no migration is needed. Tests were not run.
+- Commit(s): None.
+
 ## 2026-12-26 - Recheck final Creator quotation release gate
 
 - What: Re-ran the full Creator frontend harness and inspected the connected Chrome DevTools page inventory while checking the final release blockers for the structured quotation upgrade.
 - Files: `.ralph/job-20261226-121122-111/PROGRESS.md`, `docs/WORKLOG.md`.
 - Verification: frontend harness reproduced 88 passed, 10 failed, 6 skipped (104 total), with failures in assignment search, profile merge/reassignment, Creator List filters/history, legacy product provenance, payment mismatch warning, accessible-control fixture, and dated delivery. Connected Chrome has only `about:blank`; authenticated acceptance is unavailable. Configured Playwright dependencies are absent from `backend/node_modules`. `git diff --check` passed with existing LF/CRLF warnings.
 - No code, dependency, database, deployment, push, or external-system changes. Release acceptance remains blocked on an authenticated isolated browser/test environment and resolution or clean-baseline evidence for the frontend failures.
+- Commit(s): None.
+
+## 2026-12-28 - Align payable invoice picker and status
+- What: Placed the installment invoice picker and filename/status in one compact, vertically centered control row. Long selected filenames truncate within the form and remain available as a title.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed (only existing line-ending warnings). No test suite, database, browser, deployment, or push actions.
+- Commit(s): None.
+
+## 2026-12-28 - Explain reserved AD Rights installment errors
+- What: A rejected AD Rights installment now refreshes payment history and explains when an existing draft already reserves the purchase balance, directing the handler to upload its invoice or remove the draft.
+- Verified live state: The `charles_leclerc` test profile has a ₹1,000 approved AD Rights purchase and one ₹1,000 draft payable with zero active invoice files. The database reservation guard is behaving as designed; the displayed page is using stale UI logic that omits the draft and reports the full amount as available.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Read-only Supabase queries confirmed the purchase, reservation, and missing invoice. `git diff --check` passed (existing line-ending warnings). No live data was changed; no deployment or push.
+- Commit(s): None.
+
+## 2026-12-28 - Refresh payment action queue after settlement
+- What: Marking an approved installment paid now refreshes the open Work List in addition to Work Details, so the paid installment leaves Payment Approval Update immediately. Paid entries remain in payment history for audit.
+- Verified live state: The charles_leclerc Test work's AD Rights payable is `paid`; the screenshot's stale Work List still projected one approved unpaid payment. No live database writes were made.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed (existing line-ending warnings). No test suite, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-28 - Clarify grouped Creator action counts
+- What: When a Work List action filter is active, the status line now states both the number of pending actions and the number of work rows containing them. AD Rights approvals remain one work row with per-work purchase counts.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `git diff --check` passed (existing line-ending warnings). No tests, database, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-28 - Add Payment Pending Work List queue
+- What: Replaced the narrower Payment Approval Update quick filter with Payment Pending. It includes works with outstanding accepted-work balances, approved AD Rights awaiting a first installment, and approved unpaid installments. The badge counts works; rows with approved installments provide direct Mark Paid actions, while other rows open payment details. Existing batched payable reads now include the IDs required for those actions.
+- Files: `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/creator-followups/28-UPDATE-INDICATORS-PLAN.md`, `docs/WORKLOG.md`.
+- Verification: `node --check backend/services/influencerCore.js`; parsed the inline JavaScript block; `git diff --check` passed with existing line-ending warnings. No test suite, database writes, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-28 - Consolidate Work List update filters
+- What: Removed the separate queue buttons and put Founder Responded and Payment Pending counts into the existing Work List status selector. Founder Responded groups quotation and AD Rights updates; selecting it shows the two category counts below. Payment Pending retains direct Mark Paid actions. Existing realtime notification delivery and unread acknowledgement behavior are unchanged.
+- Files: `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/creator-followups/28-UPDATE-INDICATORS-PLAN.md`, `docs/WORKLOG.md`.
+- Verification: Static inline JavaScript parse and `git diff --check` passed (existing line-ending warnings). No tests, database writes, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-28 - Show counts on Work List status options
+- What: Work List filter options now show counts for each work status, including Awaiting Founder and Overdue, alongside the existing Founder Responded and Payment Pending counts. Counts derive from loaded Work List rows and update as paging completes.
+- Files: `frontend/influencer-followup.html`, `docs/creator-followups/28-UPDATE-INDICATORS-PLAN.md`, `docs/WORKLOG.md`.
+- Verification: Static inline JavaScript parse and `git diff --check` passed (existing line-ending warnings). No tests, database writes, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-28 - Clarify Founder quotation rate stages
+- What: Founder quotation requests now show Creator Rate (first Creator offer), Team Rate (latest Team offer), Founder Rate (latest Founder counter), and Final Rate (the accepted offer). Unavailable Founder counters show an em dash; work without an accepted offer shows Pending. The queue reuses its existing offer-history batch read.
+- Files: `backend/services/influencerCore.js`, `frontend/influencer-followup.html`, `docs/creator-followups/29-CREATOR-QUOTATION-UPGRADE.md`, `docs/WORKLOG.md`.
+- Verification: `node --check backend/services/influencerCore.js`; static inline JavaScript parse; `git diff --check` passed with existing line-ending warnings. No database writes, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-28 - Make AD Rights link optional and align quote rates
+- What: Post-work AD Rights creation accepts a missing execution link, and Founder/Admin can create and submit purchases through the existing approval flow. The pending Founder quotation table now shows each party's latest offer and omits the always-pending Final Rate column.
+- Files: `backend/server.js`, `backend/services/influencerCore.js`, `backend/sql/creator_v2/093_creator_rights_purchase_optional_execution_link.sql`, `frontend/influencer-followup.html`, `PROJECT_BRAIN.md`, `docs/creator-followups/29-CREATOR-QUOTATION-UPGRADE.md`, `docs/WORKLOG.md`.
+- Verification: Confirmed GLASAFE migration order through the prior 2026-12-28 migrations; migration 093 (`20261228095300`) was applied. Read-only RPC verification and static JS checks passed; `git diff --check` has only existing LF/CRLF warnings. No tests, push, or deployment.
+- Commit(s): None.
+
+## 2026-12-28 - Simplify Founder approval row labels
+- What: Removed the repeated request/source label from quotation approval rows and standardized quotation, AD Rights, and payment approval actions to “Work details.”
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: `node --check` for backend files, inline JavaScript parse, and `git diff --check`; no test suites run.
+- Commit(s): None.
+
+## 2026-12-28 - Repair Creator page punctuation encoding
+- What: Replaced corrupted separators, currency symbols, arrows, apostrophes, and ellipses across the Creator page with their intended Unicode characters, including Work List status/count text shown in the screenshot.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Parsed the inline JavaScript and scanned the page for common mojibake markers; `git diff --check` passed with existing line-ending warnings. No tests, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-28 - Label post-Approach work as Negotiation Ongoing
+- What: Work List rows and the matching status filter now call the `approach_complete` phase “Negotiation Ongoing.” The separate Approach stage label remains unchanged.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Parsed inline JavaScript and scanned the Creator page for common mojibake markers. No test suite run.
+- Commit(s): None.
+
+## 2026-12-28 - Keep Negotiation Ongoing filter label after count refresh
+- What: Updated the Work List's dynamic filter-label map as well as its initial option and row status mapping, so count refreshes no longer restore “Approach complete.”
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Confirmed both `approach_complete` display maps now say “Negotiation Ongoing”; inline JavaScript parsed successfully.
+- Commit(s): None.
+
+## 2026-12-28 - Restore Approach complete Work List wording
+- What: Restored “Approach complete” as the Work List row and filter label; “Negotiation Ongoing” was unclear at this transition.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Confirmed both dynamic `approach_complete` display maps use the restored label.
+- Commit(s): None.
+
+## 2026-12-28 - Compact Founder response details
+- What: Removed the read-only Negotiation details block that duplicated the latest offer in the history above. Shortened Team response guidance to “Revisions go to Founder.”
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Inline JavaScript parsed successfully; no test suite run.
+- Commit(s): None.
+
+## 2026-12-28 - Let handlers choose revised offer party
+- What: Founder response controls now let the handler revise an offer as Creator or Team and send the selected party's structured offer through the existing normalized offer route for Founder review. The Work List revise action opens Work Details for this choice. Removed the duplicate Founder counter instruction and compacted the response controls.
+- Files: `frontend/influencer-followup.html`, `docs/creator-followups/29-CREATOR-QUOTATION-UPGRADE.md`, `docs/WORKLOG.md`.
+- Verification: Backend syntax checks and inline JavaScript parse passed; `git diff --check` reported only existing line-ending warnings. No test suite, database, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-28 - Rename Product Dispatch section
+- What: Renamed the Execution fieldset heading from “One product dispatch” to “Product Dispatch.”
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Inline JavaScript parse passed; confirmed the old heading is absent.
+- Commit(s): None.
+
+## 2026-12-28 - Allow post-confirmation Execution updates
+- What: Added append-only post-confirmation Execution detail revisions and contract updates while preserving the original confirmation snapshot. Work Details now has a compact, styled contract uploader before and after confirmation and lets Edit users fill shipped-product, dispatch, execution-link and video-link details after confirmation. Applied migrations 094-096 to GLASAFE OPS; no work records were changed.
+- Files: `backend/sql/creator_v2/094_creator_execution_followup_updates.sql`, `backend/sql/creator_v2/095_allow_legacy_confirmed_execution_updates.sql`, `backend/sql/creator_v2/096_lock_execution_followups_in_work_order.sql`, `backend/services/influencerCore.js`, `backend/server.js`, `frontend/influencer-followup.html`, `docs/creator-followups/08-DATABASE-ARCHITECTURE.md`, `docs/creator-followups/09-API-CONTRACTS.md`, `docs/creator-followups/16-MIGRATION-AND-ROLLBACK.md`, `docs/creator-followups/22-IMPLEMENTATION-PROGRESS.md`, `PROJECT_BRAIN.md`, `CLAUDE.md`, `docs/API_ROUTES.md`, `docs/WORKLOG.md`.
+- Verification: Migrations 094-096 applied as `20261228111822`/`20261228112224`/`20261228112851`. Read-only postflight confirmed both RLS tables, four guards/notification triggers, `service_role`-only RPC access, matching work-then-execution lock order and zero new rows. A read-only count found 34 confirmed executions, including 23 without imported approval metadata. `node --check` passed for the backend files, the Creator page inline JavaScript parsed, and `git diff --check` passed. No tests, browser writes, deployment or push.
+
+## 2026-12-28 - Remove stale Creator invoice exports
+- What: Removed three purchase-invoice helper names from the Creator service export list. Their implementation was already removed with the purchase-stage invoice cleanup, and the stale exports prevented `node server.js` from loading.
+- Files: `backend/services/influencerCore.js`, `docs/WORKLOG.md`.
+- Verification: Backend syntax checks passed; requiring `influencerCore.js` and the full server module succeeded. A static export audit found no unresolved names. No tests or database changes.
+- Commit(s): None.
+
+## 2026-12-28 - Enable contract upload from an unsaved Execution draft
+- What: The contract upload button is now clickable before the first Execution draft save. Uploading selected files first saves any pending Execution details, then attaches the contract files; the selected filenames remain visible until upload succeeds.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Backend syntax checks and full server-module load passed; the Creator page inline JavaScript parsed; focused `git diff --check` passed. No tests, browser writes, database changes, deployment or push.
+- Commit(s): None.
+## 2026-12-29 - Open task details from Team Workload
+- What: Added Team Workload rows to the existing delegated task-detail click handler, so eligible task-name buttons open the shared details panel.
+- Files: `frontend/glatask.html`, `docs/WORKLOG.md`
+- Verification: Static inspection confirmed the workload row renderer emits `data-detail` buttons and the shared handler now includes `workloadRows`. Tests were not run.
+- Commit(s): None.
+
+## 2026-12-29 - Keep GlaTask timers active during submission preparation
+- What: Removed the rejected pre-submit timer stop. Proof preparation and cancellation keep the timer running, and the existing submit RPC ends it atomically on success. Updated submission expectations and timer behavior documentation.
+- Files: `frontend/glatask.html`, `backend/test/glaTaskFrontend.test.js`, `backend/test/glaTaskCore.test.js`, `backend/test/glaTaskSqlIsolated.test.js`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
+- Verification: GlaTask frontend suite passed 39/39. Combined core/API checks encountered an unrelated task-creation HTTP 400 expectation failure. Isolated SQL test was updated but not run.
+- Commit(s): None.
+
+## 2026-12-29 - Show full task history in To Approve
+- What: To Approve now renders the selected task's complete history in its right panel, highlights the newest undecided submission, and keeps review actions visible. The panel omits all file attachments and the separate execution-link block while retaining per-version text, proof links and feedback; the shared task dialog remains unchanged.
+- Files: `frontend/glatask.html`, `backend/test/glaTaskFrontend.test.js`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`
+- Verification: Full GlaTask frontend suite passed 39/39; focused rerun passed 8/8 after review-action and mobile-scroll assertions, including history rendering, current-version highlighting, attachment omission, task switching, and manager/admin review controls.
+- Commit(s): None.
+
+## 2026-12-29 - Match To Approve panel heights
+- What: The Pending review and task history panels stretch to the same height in the desktop two-column layout; their existing width proportions remain unchanged.
+- Files: `frontend/glatask.html`, `backend/test/glaTaskFrontend.test.js`, `docs/WORKLOG.md`
+- Verification: Focused responsive-layout test passed 1/1.
+- Commit(s): None.
+
+## 2026-12-29 - Optimize Workload pagination SQL
+- What: Separate lifetime effort from range aggregation, bound running previews, omit unused summaries and repeat roster responses, and check schema, overloads and filter values.
+- Files: `backend/sql/migrations/20261229_gla_task_workload_page.sql`, `PROJECT_BRAIN.md`, `docs/WORKLOG.md`.
+- Verification: SQL contract passed. Isolated PGlite applied the migration twice and checked 0 through 1,000 task boundaries, running previews, invalid filters, optional roster responses, timer visibility, IST clipping and lifetime efficiency. No live apply or production timing.
+- Commit(s): None.
+
+## 2026-12-29 - Refine Team Workload session aggregation
+- What: Skip irrelevant sessions for date and giver filters. Historical worker timers now match the task timer while completed-task efficiency retains lifetime effort.
+- Files: `backend/sql/migrations/20261229_gla_task_workload_page.sql`, `docs/WORKLOG.md`.
+- Verification: Applied twice to isolated PGlite. Service-role reads passed at 0, 1, 15, 16, 30, 31, 100 and 1,000 tasks, including unique IDs, estimates, last-page clamping, IST clipping, timer visibility, giver options and productivity. No live apply or production benchmark.
+- Commit(s): None.
+
+## 2026-12-30 - Reopen historical Creator payments and queue new AD Rights
+- What: Reopened six historical works at payment pending with a draft final installment each, so handlers can attach invoices and submit them through the normal Founder approval flow. Consolidated a duplicate work for one creator, retained the existing approved three-month AD Rights purchase, and submitted a new one-month purchase for Founder approval. Updated the Work List pending-action predicate to include known, itemized, reconciled accepted deals that have no linked offer ID.
+- Files: `backend/services/influencerCore.js`, `docs/README.md`, `docs/WORKLOG.md`.
+- Verification: Live Supabase postflight confirmed all six works are payment pending with unpaid settlements, draft payables totaling ₹33,000, and no invoice files or payment rows. The retained creator work is numbered #1; the existing 3 × ₹5,000 purchase is approved and the new 1 × ₹5,000 purchase and request are pending. Live directory counts were 202 works, 198 marked historical, and six payment-pending. `node --check` and `git diff --check` passed. No tests, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-31 - Align Founder approval tables
+- What: Gave Quotation, AD Rights, and Payment approvals one shared seven-column grid, matching left-aligned Creator / Work cells, consistent row spacing, and the same action group styling. Removed the AD Rights-specific table layout class that made its sizing differ from the other queues.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Inspected all three approval table structures and renderers; `git diff --check` passed. No tests, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-31 - Delete TEST_30.12 Creator work and orphaned uploads
+- What: Removed #1 TEST_30.12 and its work-scoped offers, accepted deal, approval requests/decisions, payable draft, Approach, Execution, events, assignment history, and notifications. Removed its three unreferenced private Storage objects (two PDFs and one PNG). Kept the creator profile and separate #2 work.
+- Files: `docs/WORKLOG.md`.
+- Verification: GLASAFE postflight confirmed no remaining target work or linked rows, no remaining target Storage objects or blob-registry entries, and the #2 work remains fully paid with its relationship status intact. Temporarily disabled immutability/capture triggers were restored; all six checked triggers are enabled. No migration or push.
+- Commit(s): None.
+
+## 2026-12-31 - Fix Founder approval identity spacing
+- What: Restored Creator / Work cells as table cells and moved the identity grid inside each cell, so names and work titles use the full column and wrap at word boundaries. Added top spacing between the panel divider and summary cards.
+- Files: `frontend/influencer-followup.html`, `docs/WORKLOG.md`.
+- Verification: Reviewed all three approval renderers and `git diff --check` passed. No tests, deployment, or push.
+- Commit(s): None.
+
+## 2026-12-29 - Paginate Team Tasks and Team Workload
+- What: Added 15-row Postgres-backed pages for Team Tasks and Team Workload, with full-filter counts and Workload summaries, stable ordering, accessible responsive controls, and retry that preserves the last successful page. Server-side role checks and existing task-detail access are retained.
+- Files: `frontend/glatask.html`, `backend/server.js`, `backend/services/glaTaskCore.js`, `backend/sql/migrations/20261229_gla_task_team_page.sql`, `backend/sql/migrations/20261229_gla_task_workload_page.sql`, `backend/test/glaTaskApi.test.js`, `backend/test/glaTaskCore.test.js`, `backend/test/glaTaskFrontend.test.js`, `CLAUDE.md`, `PROJECT_BRAIN.md`, `docs/GLATASK_ROLLOUT.md`, `docs/WORKLOG.md`.
+- Verification: GlaTask core tests passed 77/77, the full frontend suite passed 41/41, pagination-focused API tests passed 8/8, and the pagination SQL contract test passed 1/1. A broader API run still has two unrelated task-creation HTTP 400 expectation failures. The Supabase CLI is not authenticated in this workspace, so migration application and live postflight remain pending; do not deploy until both SQL files are applied and verified.
 - Commit(s): None.

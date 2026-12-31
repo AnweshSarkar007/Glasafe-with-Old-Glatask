@@ -26,7 +26,7 @@ function harness({ corruptCanonical = false } = {}) {
     storage_bucket: "creator-private-documents", storage_path: canonicalPath };
   const tables = {
     creator_work_approaches: [], creator_work_execution_contract_files: [association],
-    creator_payable_invoice_files: [], creator_rights_purchase_invoice_files: [],
+    creator_payable_invoice_files: [],
     creator_legacy_payment_history: [], creator_accepted_deal_reconciliations: [],
     creator_legacy_document_copies: [], creator_document_path_aliases: [alias], creator_document_blobs: [blob]
   };
@@ -67,30 +67,4 @@ test("postflight reports a canonical object whose content no longer matches its 
   const report = await verifyAppliedDedup(db, [associationKey]);
   assert.equal(report.issue_count, 1);
   assert.equal(report.issues[0].reason, "canonical_object_hash_or_size_mismatch");
-});
-
-test("missing bytes for a soft-deleted invoice remain a non-blocking metadata tombstone", async () => {
-  const id = "deleted-invoice-id";
-  const purchase = "rights-purchase-id";
-  const db = {
-    from(table) {
-      const query = {
-        select() { return this; }, is() { return this; }, eq() { return this; }, order() { return this; }, range() { return this; },
-        then(resolve, reject) {
-          const data = table === "creator_rights_purchase_invoice_files" ? [{
-            id, rights_purchase_id: purchase, storage_bucket: "creator-private-documents",
-            storage_path: "historical/deleted.png", file_size_bytes: 10,
-            deleted_at: "2026-12-17T00:00:00Z"
-          }] : [];
-          return Promise.resolve({ data, count: data.length, error: null }).then(resolve, reject);
-        }
-      };
-      return query;
-    },
-    storage: { from() { return { async download() { return { data: null, error: { message: "removed" } }; } }; } }
-  };
-  const plan = await buildCreatorDocumentDedupPlan(db);
-  assert.equal(plan.unresolved.length, 0);
-  assert.equal(plan.intentionallyDeleted.length, 1);
-  assert.equal(plan.associationRows[0].status, "intentionally_deleted_tombstone");
 });

@@ -439,37 +439,9 @@ body .app-nav__links a {
     border-color 180ms ease;
 }
 
-/* A compact, icon-only navigation tab for the Instagram Influencer Follow-up
-   area. It intentionally uses the same height, width and rounded-tab shape
-   as the surrounding workspace links while using a dedicated Instagram
-   gradient to make the module easy to identify. */
-body .app-nav__links a.app-nav__influencer-tab {
-  width: 38px;
-  min-width: 38px;
-  padding: 0;
-  color: #ffffff;
-  background: linear-gradient(135deg, #7c3aed 0%, #ec4899 58%, #f43f5e 100%);
-  border-color: transparent;
-}
-
-body .app-nav__links a.app-nav__influencer-tab svg {
-  width: 17px;
-  height: 17px;
-}
-
-body .app-nav__links a.app-nav__influencer-tab:hover {
-  color: #fff;
-  border-color: transparent;
-  background: linear-gradient(135deg, #833ab4 0%, #fd1d1d 52%, #fcb045 100%);
-}
-
 body .app-nav__links a:hover {
   transform: translateY(-1px);
   box-shadow: var(--ui-shadow);
-}
-
-body .app-nav__links a.app-nav__influencer-tab:hover {
-  box-shadow: 0 0 0 2px rgba(244, 114, 182, 0.5), 0 8px 18px rgba(126, 34, 206, 0.18);
 }
 
 body .app-nav__links a.active,
@@ -477,19 +449,6 @@ body .app-nav__links a[aria-current="page"] {
   background: var(--ui-primary);
   color: #fff;
   border-color: transparent;
-}
-
-body .app-nav__links a.app-nav__influencer-tab.active,
-body .app-nav__links a.app-nav__influencer-tab[aria-current="page"] {
-  background: linear-gradient(135deg, #7c3aed 0%, #ec4899 58%, #f43f5e 100%);
-  color: #fff;
-  border-color: transparent;
-  box-shadow: 0 4px 12px rgba(168, 85, 247, 0.2);
-}
-
-body .app-nav__links a.app-nav__influencer-tab.active:hover,
-body .app-nav__links a.app-nav__influencer-tab[aria-current="page"]:hover {
-  box-shadow: 0 0 0 2px rgba(244, 114, 182, 0.5), 0 8px 18px rgba(126, 34, 206, 0.2);
 }
 
 body .app-nav__account {

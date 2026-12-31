@@ -1,15 +1,16 @@
 // Creator persistence boundaries. All operations run through the authenticated
 // Express service role; browser clients never receive Supabase credentials.
 const MAX_BIGINT = 9223372036854775807n;
+const { randomUUID } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { normalizeCommercialTerms } = require("./creatorCommercialTerms");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CREATOR_TEAMS = new Set(["SOCIAL", "MARKETING"]);
 const APPROACH_CHANNELS = new Map([["whatsapp", "Whatsapp"], ["call", "Call"], ["email", "Email"], ["instagram", "Instagram"]]);
-const CREATOR_WORKFLOW_NEGOTIATION_DECISIONS = new Set(["above_closing_rate", "awaiting_founder_confirmation", "team_accepted"]);
-const CREATOR_WORKFLOW_NEGOTIATION_ACTIONS = new Set(["execution", "send_request_to_anshul", "renegotiate", "founder_confirmation"]);
-const CREATOR_WORKFLOW_ROUND_STATUSES = new Set(["pending", "renegotiate", "accepted"]);
-const CREATOR_PROFILE_COLUMNS = "id, name, instagram_profile_url, instagram_username, contact_number, email, manager_contact_number, manager_email, city, content_categories, content_language, assigned_team_member_id, found_by_employee_id, recorded_by_employee_id, followers_count, highest_reel_views, audience_location, previously_worked, ads_running_currently, creator_team, relationship_status, merged_into_creator_profile_id, archived_at, archived_by, archive_reason, created_at, updated_at";
+const CREATOR_PROFILE_COLUMNS = "id, name, instagram_profile_url, instagram_username, contact_number, email, location, content_categories, content_language, assigned_team_member_id, found_by_employee_id, recorded_by_employee_id, followers_count, previously_worked, ads_running_currently, creator_team, relationship_status, merged_into_creator_profile_id, archived_at, archived_by, archive_reason, created_at, updated_at";
+const creatorWorkDirectorySnapshots = new Map();
+const CREATOR_WORK_DIRECTORY_SNAPSHOT_TTL_MS = 120_000;
+const CREATOR_WORK_DIRECTORY_SNAPSHOT_LIMIT = 48;
 
 class CreatorError extends Error {
   constructor(message, status = 400, code = null) {
@@ -36,6 +37,10 @@ function text(value, name, max, required = false) {
   if (!clean && required) throw new CreatorError(`${name} is required`);
   if (clean.length > max) throw new CreatorError(`${name} is too long`);
   return clean || null;
+}
+
+function creatorLocation(value) {
+  return typeof value === "string" ? value.trim().toUpperCase() || null : null;
 }
 
 function exactInteger(value, name) {
@@ -131,8 +136,6 @@ function normalizeProfile(value, options = {}) {
   }
   const email = text(input.email, "Email", 254);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new CreatorError("Invalid email");
-  const managerEmail = text(input.manager_email, "Manager email", 254);
-  if (managerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(managerEmail)) throw new CreatorError("Invalid manager email");
   if (!Array.isArray(input.content_categories ?? [])) throw new CreatorError("Content categories must be a list");
   const categories = (input.content_categories || []).map(item => text(item, "Content category", 80, true));
   if (categories.length > 20) throw new CreatorError("Too many content categories");
@@ -146,16 +149,11 @@ function normalizeProfile(value, options = {}) {
   const profile = {
     name, instagram_username: username, instagram_profile_url: url,
     contact_number: text(input.contact_number, "Contact number", 40), email,
-    manager_contact_number: text(input.manager_contact_number, "Manager contact number", 40), manager_email: managerEmail,
-    city: text(input.city, "City", 120), content_categories: categories,
+    location: creatorLocation(text(input.location, "Location", 120)), content_categories: categories,
     content_language: text(input.content_language, "Content language", 120),
     previously_worked: input.previously_worked, relationship_status: relationshipStatus, assigned_team_member_id: assigned,
-    followers_count: followers,
-    audience_location: text(input.audience_location, "Audience location", 250)
+    followers_count: followers
   };
-  if (Object.hasOwn(input, "highest_reel_views")) {
-    profile.highest_reel_views = exactInteger(input.highest_reel_views, "Highest reel views");
-  }
   if (Object.hasOwn(input, "creator_team")) profile.creator_team = creatorTeam(input.creator_team, true);
   if (Object.hasOwn(input, "total_amount_spent") || Object.hasOwn(input, "ads_running_currently")) {
     const amount = exactDecimal(input.total_amount_spent, "Total amount spent", 10, null);
@@ -164,24 +162,6 @@ function normalizeProfile(value, options = {}) {
     profile.ads_running_currently = runningAds(input.ads_running_currently, true);
   }
   return profile;
-}
-
-function normalizeCreatorAccount(value) {
-  const input = objectInput(value, "Instagram account");
-  const username = normalizeInstagramUsername(input.instagram_username);
-  const url = text(input.instagram_profile_url, "Instagram profile URL", 300);
-  if (url) {
-    let parsed;
-    try { parsed = new URL(url); } catch { throw new CreatorError("Invalid Instagram profile URL"); }
-    if (parsed.protocol !== "https:" || !["instagram.com", "www.instagram.com"].includes(parsed.hostname)) {
-      throw new CreatorError("Instagram profile URL must be an HTTPS instagram.com link");
-    }
-  }
-  return {
-    instagram_username: username,
-    instagram_profile_url: url || `https://www.instagram.com/${encodeURIComponent(username)}/`,
-    followers_count: exactInteger(input.followers_count, "Followers count")
-  };
 }
 
 function dateOnly(value, name, required = false) {
@@ -256,41 +236,23 @@ function fixedMoneyFromCents(cents) {
   return `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
 }
 
-function sumMoneyRows(rows, field) {
-  return fixedMoneyFromCents(rows.reduce((sum, row) => sum + (moneyCents(String(row[field] ?? "0"), field) || 0n), 0n));
+function historicalPaidWorkAmount(work, workData = work?.work_data) {
+  const historicalImport = work?.is_historical === true || workData?.historical_import === true
+    || String(workData?.historical_import || "").toLowerCase() === "true";
+  const paymentStatus = String(workData?.payment_status || "").trim().toLowerCase();
+  const isPaid = work?.creator_settlement_status === "fully_paid" || work?.work_status === "payment_complete" || paymentStatus === "paid";
+  if (!historicalImport || !isPaid) return null;
+  const amount = [workData?.total_paid_amount, workData?.final_amount]
+    .find(value => value !== null && value !== undefined && String(value).trim() !== "");
+  if (amount === undefined) return null;
+  try {
+    const cents = moneyCents(String(amount), "Historical paid amount");
+    return cents === null ? null : fixedMoneyFromCents(cents);
+  } catch { return null; }
 }
 
-function normalizePaymentAdRights(value, current = {}) {
-  if (Object.hasOwn(value, "ad_rights_entries")) {
-    const rawEntries = text(value.ad_rights_entries, "AD Rights entries", 20000);
-    if (!rawEntries) return { provided: true, value: null };
-    let entries;
-    try { entries = JSON.parse(rawEntries); } catch { throw new CreatorError("AD Rights entries must be valid JSON"); }
-    if (!Array.isArray(entries) || entries.length > 50) throw new CreatorError("AD Rights entries must contain 50 records or fewer");
-    const normalized = entries.map((entry, index) => {
-      const row = objectInput(entry, `AD Rights ${index + 1}`);
-      const rate = exactDecimal(row.rate, `AD Rights ${index + 1} rate`, 10, 9999999999.99);
-      const months = exactInteger(row.months, `AD Rights ${index + 1} months`);
-      if (rate === null || months === null) throw new CreatorError(`AD Rights ${index + 1} rate and number of months must be entered together`);
-      if (BigInt(months) < 1n || BigInt(months) > 2147483647n) throw new CreatorError(`AD Rights ${index + 1} months must be a positive whole number within range`);
-      const rateCents = moneyCents(rate, `AD Rights ${index + 1} rate`);
-      const totalCents = rateCents * BigInt(months);
-      return `${rate}*${months}=${formatMoneyString(totalCents)}`;
-    });
-    return { provided: true, value: normalized.length ? normalized.join(";") : null };
-  }
-  const hasRate = Object.hasOwn(value, "ad_rights_rate");
-  const hasMonths = Object.hasOwn(value, "ad_rights_months");
-  if (!hasRate && !hasMonths) return { provided: false, value: current.payment_ad_rights ?? null };
-  if (hasRate !== hasMonths) throw new CreatorError("AD Rights rate and number of months must be entered together");
-  const rate = exactDecimal(value.ad_rights_rate, "AD Rights rate", 10, 9999999999.99);
-  const months = exactInteger(value.ad_rights_months, "AD Rights months");
-  if (rate === null && months === null) return { provided: true, value: null };
-  if (rate === null || months === null) throw new CreatorError("AD Rights rate and number of months must be entered together");
-  if (BigInt(months) < 1n || BigInt(months) > 2147483647n) throw new CreatorError("AD Rights months must be a positive whole number within range");
-  const rateCents = moneyCents(rate, "AD Rights rate");
-  const totalCents = rateCents * BigInt(months);
-  return { provided: true, value: `${rate}*${months}=${formatMoneyString(totalCents)}` };
+function sumMoneyRows(rows, field) {
+  return fixedMoneyFromCents(rows.reduce((sum, row) => sum + (moneyCents(String(row[field] ?? "0"), field) || 0n), 0n));
 }
 
 function normalizeApproachQuote(value, { allowIncomplete = false } = {}) {
@@ -380,92 +342,6 @@ function normalizeApproachCommunicationFiles(value) {
   });
 }
 
-function normalizeCreatorWorkflowNegotiation(value, firstQuoteValue) {
-  const input = objectInput(value, "Negotiation");
-  const firstQuote = quoteMoney(firstQuoteValue, "Creator Quotation");
-  if (firstQuote === null || Number(firstQuote) <= 0) {
-    throw new CreatorError("Save a valid Creator Quotation in Approach before starting Negotiation");
-  }
-  const negotiatedRate = quoteMoney(input.negotiated_rate, "Negotiated Rate");
-  if (negotiatedRate === null) throw new CreatorError("Negotiated Rate is required");
-  const decision = text(input.negotiation_decision, "Negotiation decision", 40, true)?.toLowerCase();
-  if (!CREATOR_WORKFLOW_NEGOTIATION_DECISIONS.has(decision)) {
-    throw new CreatorError("Invalid Negotiation decision");
-  }
-  const nextAction = text(input.negotiation_next_action, "Negotiation next action", 40);
-  if (nextAction && !CREATOR_WORKFLOW_NEGOTIATION_ACTIONS.has(nextAction)) {
-    throw new CreatorError("Invalid Negotiation next action");
-  }
-  if (!Array.isArray(input.negotiation_rounds)) {
-    throw new CreatorError("Negotiation rounds must be a list");
-  }
-  const rounds = input.negotiation_rounds.map((value, index) => {
-    const round = objectInput(value, `Quotation round ${index + 2}`);
-    const quotationNumber = exactInteger(round.quotation_number, "Quotation number");
-    if (quotationNumber === null || Number(quotationNumber) !== index + 2) {
-      throw new CreatorError("Quotation rounds must be ordered from the Second Quotation onward");
-    }
-    const status = text(round.status, "Quotation status", 20, true)?.toLowerCase();
-    if (!CREATOR_WORKFLOW_ROUND_STATUSES.has(status)) throw new CreatorError("Invalid quotation round status");
-    const price = quoteMoney(round.price, `Quotation ${quotationNumber} price`);
-    if (status !== "pending" && price === null) throw new CreatorError(`Quotation ${quotationNumber} price is required`);
-    return { quotation_number: Number(quotationNumber), price, status };
-  });
-  const acceptedRounds = rounds.filter(round => round.status === "accepted");
-  if (acceptedRounds.length > 1) throw new CreatorError("Only one quotation round can be accepted");
-  const acceptedNumberRaw = exactInteger(input.accepted_quotation_number, "Accepted quotation number");
-  const acceptedNumber = acceptedNumberRaw === null ? null : Number(acceptedNumberRaw);
-  const acceptedPrice = quoteMoney(input.accepted_quotation_price, "Accepted quotation price");
-  if ((acceptedNumber === null) !== (acceptedPrice === null)) {
-    throw new CreatorError("Accepted quotation number and price must be entered together");
-  }
-  const completed = input.negotiation_completed;
-  const paymentAvailable = input.payment_available;
-  if (typeof completed !== "boolean" || typeof paymentAvailable !== "boolean") {
-    throw new CreatorError("Negotiation completion and Payment availability must be true or false");
-  }
-  const highestClosingRate = Number(firstQuote) * 0.3;
-  if (decision === "above_closing_rate") {
-    if (Number(negotiatedRate) <= highestClosingRate || !["send_request_to_anshul", "renegotiate"].includes(nextAction) || completed || paymentAvailable) {
-      throw new CreatorError("A quotation above Our Quotation Limit must be sent for Founder approval or renegotiated");
-    }
-    if (acceptedRounds.length) throw new CreatorError("A quotation awaiting Founder approval cannot already be marked accepted");
-    if (nextAction === "send_request_to_anshul" && acceptedNumber !== null) {
-      const initialRateRequested = acceptedNumber === 1 && acceptedRounds.length === 0 && acceptedPrice === negotiatedRate;
-      const requestedRound = rounds.find(round => round.quotation_number === acceptedNumber && round.status === "pending");
-      const laterRoundRequested = requestedRound && requestedRound.price === acceptedPrice && acceptedPrice === negotiatedRate;
-      if (!initialRateRequested && !laterRoundRequested) {
-        throw new CreatorError("Founder approval must reference the quotation currently being requested");
-      }
-    }
-  } else if (decision === "team_accepted") {
-    throw new CreatorError("Negotiated quotations require Founder confirmation");
-  } else {
-    const acceptedRound = acceptedRounds[0];
-    const initialRateAccepted = acceptedNumber === 1 && acceptedRounds.length === 0 && acceptedPrice === negotiatedRate;
-    const laterRoundAccepted = acceptedRound && acceptedNumber === acceptedRound.quotation_number && acceptedPrice === acceptedRound.price;
-    if ((!initialRateAccepted && !laterRoundAccepted) ||
-        nextAction !== "founder_confirmation" || completed || paymentAvailable) {
-      throw new CreatorError("A negotiated quotation requires Founder confirmation");
-    }
-  }
-  const founderRequestWithPrice = decision === "above_closing_rate" && nextAction === "send_request_to_anshul";
-  if (!["awaiting_founder_confirmation", "team_accepted"].includes(decision) && !founderRequestWithPrice && (acceptedRounds.length || acceptedNumber !== null || acceptedPrice !== null)) {
-    throw new CreatorError("Accepted quotation details require an accepted quotation decision");
-  }
-  return {
-    negotiated_rate: negotiatedRate,
-    negotiation_decision: decision,
-    negotiation_next_action: nextAction,
-    negotiation_rounds: rounds,
-    accepted_quotation_number: acceptedNumber,
-    accepted_quotation_price: acceptedPrice,
-    negotiation_completed: completed,
-    negotiation_saved_at: new Date().toISOString(),
-    payment_available: paymentAvailable
-  };
-}
-
 function creatorId(value) {
   if (typeof value !== "string" || !UUID.test(value)) throw new CreatorError("Invalid creator ID");
   return value;
@@ -490,42 +366,18 @@ function pageOptions(input) {
   return { offset, limit };
 }
 
-function creatorWorkStatus(work, legacy = work?.work_data || {}) {
+function creatorWorkStatus(work) {
   const storedStatus = String(work?.work_status || "");
   if (storedStatus === "cancelled") return storedStatus;
-  if (storedStatus === "rejected" || legacy?.quotation_status === "declined") return "rejected";
-  // Content progress and payment settlement are independent. A paid work can
-  // still have videos or revisions outstanding, so preserve its content state.
-  if (["content_pending", "content_complete"].includes(storedStatus)) return storedStatus;
+  if (storedStatus === "rejected") return storedStatus;
   if (work?.creator_settlement_status === "fully_paid") return "payment_complete";
-  if (legacy?.payment_done_at) return "payment_complete";
-  if (legacy?.payment_invoice_path) return "payment_pending";
-  if (work?.work_status === "execution_complete") return "execution_complete";
-  if (legacy?.execution_saved_at) return "execution_complete";
-  if (legacy?.negotiation_completed) return "negotiation_complete";
-  if (work?.accepted_offer_id && storedStatus === "negotiation_complete") return storedStatus;
-  if (legacy?.approach_completed) return "approach_complete";
-  return storedStatus && storedStatus !== "payment_complete" ? storedStatus : "not_started";
+  return storedStatus || "not_started";
 }
 
 function creatorWorkIsClosed(work) {
   const status = String(work?.work_status || "");
-  if (["cancelled", "rejected"].includes(status)) return true;
-  // A legacy payment-complete projection must not close the relationship when
-  // the normalized content ledger still shows undelivered or unknown units.
-  // Older callers without content_status retain their prior behavior.
-  if (status === "payment_complete") {
-    return work?.content_status
-      ? work.content_status.content_status === "content_complete"
-      : true;
-  }
-  if (status === "content_complete") {
-    if (["unpaid", "partially_paid", "fully_paid"].includes(work?.creator_settlement_status)) {
-      return work.creator_settlement_status === "fully_paid";
-    }
-    return Boolean(work?.work_data?.payment_done_at);
-  }
-  return false;
+  return ["cancelled", "rejected", "payment_complete"].includes(status)
+    || work?.creator_settlement_status === "fully_paid";
 }
 
 function creatorWorkIsActiveForRelationship(work) {
@@ -554,7 +406,6 @@ function checkDb(result, context) {
   }
   if (error.code === "P0002") throw new CreatorError("Creator not found", 404);
   if (error.code === "23505") {
-    if (context === "creatorAccount") throw new CreatorError("This Instagram account is already linked to a creator.", 409);
     if (context === "createProfile") throw new CreatorError("This creator profile already exists. Open it from Creator Dashboard or create work for that creator.", 409);
     if (context === "create") throw new CreatorError("This Instagram username already exists. Apply allow_repeat_influencer_campaigns.sql.tmp in Supabase to save a new campaign for this creator.", 409);
     throw new CreatorError("This Instagram username already exists", 409);
@@ -562,13 +413,10 @@ function checkDb(result, context) {
   if (error.code === "23503") throw new CreatorError(context === "followup" ? "Creator not found" : "Assigned team member not found", context === "followup" ? 404 : 400);
   if (["42P01", "42703", "42883", "PGRST202", "PGRST204", "PGRST205"].includes(error.code)) {
     if (context === "creatorAccounts") {
-      throw new CreatorError("Creator account storage is not ready. Apply backend/sql/creator_v2/001_creator_identity_accounts.sql before managing multiple Instagram accounts.", 503);
+      throw new CreatorError("Creator Instagram identity history is not ready.", 503);
     }
     if (context === "creatorExecution") {
       throw new CreatorError("Work-scoped Execution is not ready. Apply backend/sql/creator_v2/010_creator_execution_dispatch.sql before using it.", 503);
-    }
-    if (context === "creatorContent") {
-      throw new CreatorError("Content delivery is not ready. Apply backend/sql/creator_v2/011_creator_content_delivery.sql before using it.", 503);
     }
     if (context === "metrics") {
       throw new CreatorError("Creator metrics storage is not ready. Apply the creator metrics Supabase SQL before saving.", 503);
@@ -609,52 +457,9 @@ function checkDb(result, context) {
   throw new CreatorError(`Could not save or load creators. Error code ${diagnosticCode}.`, 500);
 }
 
-async function resolveCreatorDocumentStorage(db, storageBucket, storagePath, context) {
+async function resolveCreatorDocumentStorage(_db, storageBucket, storagePath, _context) {
   if (!storageBucket || !storagePath) throw new CreatorError("Creator document storage reference is incomplete", 404);
-  let sourceBucket = storageBucket;
-  let sourcePath = storagePath;
-  const normalizedAlias = checkDb(await db.from("creator_document_path_aliases")
-    .select("canonical_bucket, canonical_path")
-    .eq("source_bucket", storageBucket).eq("source_path", storagePath).maybeSingle(), context);
-  if (normalizedAlias.data?.canonical_bucket && normalizedAlias.data?.canonical_path) {
-    return { storage_bucket: normalizedAlias.data.canonical_bucket, storage_path: normalizedAlias.data.canonical_path };
-  }
-  if (storageBucket === "creator-private-documents") {
-    return { storage_bucket: storageBucket, storage_path: storagePath };
-  }
-  const aliasResult = checkDb(await db.from("creator_legacy_document_copy_aliases")
-    .select("canonical_source_bucket, canonical_source_path")
-    .eq("source_bucket", storageBucket).eq("source_path", storagePath).maybeSingle(), context);
-  if (aliasResult.data?.canonical_source_bucket && aliasResult.data?.canonical_source_path) {
-    sourceBucket = aliasResult.data.canonical_source_bucket;
-    sourcePath = aliasResult.data.canonical_source_path;
-  }
-  const result = checkDb(await db.from("creator_legacy_document_copies")
-    .select("target_bucket, target_path, verified_at")
-    .eq("source_bucket", sourceBucket).eq("source_path", sourcePath).maybeSingle(), context);
-  const copy = result.data;
-  if (!copy?.verified_at || copy.target_bucket !== "creator-private-documents" || !copy.target_path) {
-    throw new CreatorError("A verified private copy of this Creator document is unavailable", 404);
-  }
-  const copiedPathAlias = checkDb(await db.from("creator_document_path_aliases")
-    .select("canonical_bucket, canonical_path")
-    .eq("source_bucket", copy.target_bucket).eq("source_path", copy.target_path).maybeSingle(), context);
-  if (copiedPathAlias.data?.canonical_bucket && copiedPathAlias.data?.canonical_path) {
-    return { storage_bucket: copiedPathAlias.data.canonical_bucket, storage_path: copiedPathAlias.data.canonical_path };
-  }
-  return { storage_bucket: copy.target_bucket, storage_path: copy.target_path };
-}
-
-async function getLegacyCreatorSnapshot(db, id, context) {
-  const result = checkDb(await db.from("creator_legacy_latest_source_snapshot")
-    .select("source_id, event_kind, source_row")
-    .eq("source_table", "influencers")
-    .eq("source_id", id)
-    .maybeSingle(), context);
-  if (!result.data || result.data.event_kind === "deleted" || !result.data.source_row) {
-    throw new CreatorError("Creator not found", 404);
-  }
-  return { ...result.data.source_row, id: result.data.source_id };
+  return { storage_bucket: storageBucket, storage_path: storagePath };
 }
 
 async function createCreatorProfile(db, body, actorId) {
@@ -683,20 +488,16 @@ async function createCreatorProfile(db, body, actorId) {
     instagram_username: normalized.instagram_username,
     contact_number: normalized.contact_number,
     email: normalized.email,
-    manager_contact_number: normalized.manager_contact_number,
-    manager_email: normalized.manager_email,
-    city: normalized.city,
+    location: normalized.location,
     content_categories: normalized.content_categories,
     content_language: normalized.content_language,
     found_by_employee_id: finderId,
     recorded_by_employee_id: recorderId,
     followers_count: normalized.followers_count,
-    audience_location: normalized.audience_location,
     previously_worked: normalized.previously_worked,
     relationship_status: normalized.relationship_status,
     updated_at: new Date().toISOString()
   };
-  if (Object.hasOwn(normalized, "highest_reel_views")) profile.highest_reel_views = normalized.highest_reel_views;
   if (Object.hasOwn(normalized, "creator_team")) profile.creator_team = normalized.creator_team;
   if (Object.hasOwn(normalized, "total_amount_spent")) {
     profile.total_amount_spent = normalized.total_amount_spent;
@@ -737,18 +538,14 @@ async function updateCreatorProfile(db, id, body) {
     instagram_username: normalized.instagram_username,
     contact_number: normalized.contact_number,
     email: normalized.email,
-    manager_contact_number: normalized.manager_contact_number,
-    manager_email: normalized.manager_email,
-    city: normalized.city,
+    location: normalized.location,
     content_categories: normalized.content_categories,
     content_language: normalized.content_language,
     followers_count: normalized.followers_count,
-    audience_location: normalized.audience_location,
     previously_worked: normalized.previously_worked,
     relationship_status: normalized.relationship_status,
     updated_at: new Date().toISOString()
   };
-  if (Object.hasOwn(normalized, "highest_reel_views")) profile.highest_reel_views = normalized.highest_reel_views;
   if (Object.hasOwn(normalized, "creator_team")) profile.creator_team = normalized.creator_team;
   const result = checkDb(await db.from("creator_profiles").update(profile).eq("id", id).select("id").maybeSingle(), "updateProfile");
   if (!result.data) throw new CreatorError("Creator not found", 404);
@@ -816,25 +613,9 @@ async function listCreatorProfiles(db, query = {}) {
   const identityIds = [...new Set([...ids, ...(mergedProfilesResult.data || []).map(profile => profile.id)])];
   const canonicalById = new Map(ids.map(id => [id, id]));
   for (const profile of mergedProfilesResult.data || []) canonicalById.set(profile.id, profile.merged_into_creator_profile_id);
-  const accountRows = identityIds.length ? await listCreatorAccountsForProfiles(db, identityIds) : [];
-  const accountsByProfile = new Map();
-  for (const account of accountRows) {
-    const canonicalId = canonicalById.get(account.creator_profile_id) || account.creator_profile_id;
-    if (!accountsByProfile.has(canonicalId)) accountsByProfile.set(canonicalId, []);
-    accountsByProfile.get(canonicalId).push(account.creator_profile_id === canonicalId
-      ? account : { ...account, is_primary: false, primary_for_merged_profile: account.is_primary });
-  }
-  const profilesWithAccounts = profiles.map(profile => ({
-    ...profile,
-    instagram_accounts: accountsByProfile.get(canonicalById.get(profile.id) || profile.id) || [{
-      id: null, creator_profile_id: profile.id, instagram_username: profile.instagram_username,
-      instagram_profile_url: profile.instagram_profile_url, followers_count: profile.followers_count,
-      is_primary: true, legacy_projection: true
-    }]
-  }));
   if (assignmentOptionsOnly) {
     return {
-      data: profilesWithAccounts.map(profile => ({
+      data: profiles.map(profile => ({
         id: profile.id,
         name: profile.name,
         instagram_username: profile.instagram_username,
@@ -842,7 +623,6 @@ async function listCreatorProfiles(db, query = {}) {
         creator_team: profile.creator_team,
         assigned_team_member_id: profile.assigned_team_member_id,
         archived_at: profile.archived_at,
-        instagram_accounts: profile.instagram_accounts
       })),
       total: result.count || 0,
       hasMore: offset + profiles.length < (result.count || 0)
@@ -850,31 +630,18 @@ async function listCreatorProfiles(db, query = {}) {
   }
   if (query.summary === "1" || query.summary === "true") {
     const summaryWorks = identityIds.length
-      ? checkDb(await db.from("creator_works").select("id, creator_profile_id, creator_team, work_number, legacy_influencer_id, is_historical, assigned_team_member_id, title, work_status, creator_settlement_status, accepted_offer_id, negotiation_started, founder_decision, founder_decision_type, founder_decision_by, founder_decision_at, founder_offer_price, team_response_status, team_counter_price, work_data, archived_at, created_at")
+      ? checkDb(await db.from("creator_works").select("id, creator_profile_id, creator_team, work_number, is_historical, assigned_team_member_id, title, work_status, creator_settlement_status, accepted_offer_id, negotiation_started, founder_decision, founder_decision_type, founder_decision_by, founder_decision_at, founder_offer_price, team_response_status, team_counter_price, work_data, archived_at, created_at")
         .in("creator_profile_id", identityIds).order("created_at", { ascending: false }).order("id", { ascending: false }), "listProfiles")
       : { data: [] };
-    const summarySnapshots = await listLatestCreatorLegacySnapshots(
-      db, (summaryWorks.data || []).map(work => work.legacy_influencer_id), "listProfiles"
-    );
-    const summaryContentStatusesResult = summaryWorks.data?.length
-      ? checkDb(await db.from("creator_work_content_status")
-        .select("creator_work_id, required_units, delivered_units, content_status, unknown_history_units")
-        .in("creator_work_id", summaryWorks.data.map(work => work.id)), "listProfiles")
-      : { data: [] };
-    const summaryContentStatuses = new Map((summaryContentStatusesResult.data || [])
-      .map(status => [status.creator_work_id, status]));
     const worksByProfile = new Map();
     for (const storedWork of summaryWorks.data || []) {
-      const sourceSnapshot = summarySnapshots.get(storedWork.legacy_influencer_id)
-        || (storedWork.work_data && typeof storedWork.work_data === "object" ? storedWork.work_data : {});
-      const work = { ...storedWork, work_data: sourceSnapshot,
-        content_status: summaryContentStatuses.get(storedWork.id) || null,
-        work_status: creatorWorkStatus(storedWork, sourceSnapshot) };
+      const workData = storedWork.work_data && typeof storedWork.work_data === "object" ? storedWork.work_data : {};
+      const work = { ...storedWork, work_data: workData, work_status: creatorWorkStatus(storedWork) };
       const canonicalId = canonicalById.get(work.creator_profile_id) || work.creator_profile_id;
       if (!worksByProfile.has(canonicalId)) worksByProfile.set(canonicalId, []);
       worksByProfile.get(canonicalId).push(work);
     }
-    const data = profilesWithAccounts.filter(profile => !profile.merged_into_creator_profile_id).map(profile => {
+    const data = profiles.filter(profile => !profile.merged_into_creator_profile_id).map(profile => {
       const works = worksByProfile.get(profile.id) || [];
       const currentWorks = works.map(work => ({ ...work, creator_team: creatorWorkTeam(work), work_status: creatorWorkStatus(work) }));
       const activeWorks = currentWorks.filter(creatorWorkIsActiveForRelationship);
@@ -884,25 +651,23 @@ async function listCreatorProfiles(db, query = {}) {
           id: work.id,
           is_historical: Boolean(work.is_historical),
           archived_at: work.archived_at,
-          legacy_influencer_id: work.legacy_influencer_id,
           assigned_team_member_id: work.assigned_team_member_id,
           creator_team: work.creator_team,
           work_number: work.work_number,
           title: work.title,
           work_status: work.work_status,
-          content_status: work.content_status,
           creator_settlement_status: work.creator_settlement_status,
           created_at: work.created_at,
+          work_date: data.work_date || null,
           founder_decision: work.founder_decision,
           founder_decision_type: work.founder_decision_type,
           founder_offer_price: work.founder_offer_price,
           team_response_status: work.team_response_status,
           team_counter_price: work.team_counter_price,
-          original_quote: data.quotation ?? data.first_quote ?? null,
-          negotiated_rate: data.accepted_quotation_price ?? data.negotiated_rate ?? null,
-          execution_date: data.execution_date ?? data.execution_saved_at ?? null,
-          payment_recorded: Boolean(data.payment_invoice_path),
-          payment_done_at: data.payment_done_at || null
+          original_quote: data.creator_quoted_amount ?? data.quotation ?? null,
+          negotiated_rate: data.final_amount ?? data.accepted_quotation_price ?? data.negotiated_rate ?? null,
+          execution_date: data.execution_date || null,
+          payment_recorded: work.creator_settlement_status === "fully_paid"
         };
       });
       return {
@@ -924,32 +689,19 @@ async function listCreatorProfiles(db, query = {}) {
     };
   }
   const worksResult = identityIds.length
-    ? checkDb(await db.from("creator_works").select("id, creator_profile_id, creator_team, title, work_status, is_historical, creator_settlement_status, accepted_offer_id, negotiation_started, founder_decision, founder_decision_type, founder_offer_price, team_response_status, team_counter_price, legacy_influencer_id, work_data, archived_at, created_at, updated_at")
+    ? checkDb(await db.from("creator_works").select("id, creator_profile_id, creator_team, title, work_status, is_historical, creator_settlement_status, accepted_offer_id, negotiation_started, founder_decision, founder_decision_type, founder_offer_price, team_response_status, team_counter_price, work_data, archived_at, created_at, updated_at")
       .in("creator_profile_id", identityIds).order("created_at", { ascending: false }), "listProfiles")
     : { data: [] };
-  const latestSnapshots = await listLatestCreatorLegacySnapshots(
-    db, (worksResult.data || []).map(work => work.legacy_influencer_id), "listProfiles"
-  );
-  const contentStatusesResult = worksResult.data?.length
-    ? checkDb(await db.from("creator_work_content_status")
-      .select("creator_work_id, required_units, delivered_units, content_status, unknown_history_units")
-      .in("creator_work_id", worksResult.data.map(work => work.id)), "listProfiles")
-    : { data: [] };
-  const contentStatuses = new Map((contentStatusesResult.data || [])
-    .map(status => [status.creator_work_id, status]));
   const worksByProfile = new Map();
   for (const storedWork of worksResult.data || []) {
-    const sourceSnapshot = latestSnapshots.get(storedWork.legacy_influencer_id)
-      || (storedWork.work_data && typeof storedWork.work_data === "object" ? storedWork.work_data : {});
-    const work = { ...storedWork, work_data: sourceSnapshot,
-      content_status: contentStatuses.get(storedWork.id) || null,
-      work_status: creatorWorkStatus(storedWork, sourceSnapshot) };
+    const workData = storedWork.work_data && typeof storedWork.work_data === "object" ? storedWork.work_data : {};
+    const work = { ...storedWork, work_data: workData, work_status: creatorWorkStatus(storedWork) };
     const canonicalId = canonicalById.get(work.creator_profile_id) || work.creator_profile_id;
     if (!worksByProfile.has(canonicalId)) worksByProfile.set(canonicalId, []);
     worksByProfile.get(canonicalId).push(work);
   }
   return {
-    data: await addCreatorAssigneeNames(db, profilesWithAccounts.filter(profile => !profile.merged_into_creator_profile_id).map(profile => {
+    data: await addCreatorAssigneeNames(db, profiles.filter(profile => !profile.merged_into_creator_profile_id).map(profile => {
       const works = worksByProfile.get(profile.id) || [];
       const activeWorkCount = works.filter(creatorWorkIsActiveForRelationship).length;
       const hasActiveWork = activeWorkCount > 0;
@@ -969,21 +721,12 @@ async function getCreatorProfile(db, id) {
   creatorId(id);
   let result = checkDb(await db.from("creator_profiles").select(CREATOR_PROFILE_COLUMNS).eq("id", id).maybeSingle(), "listProfiles");
   if (!result.data) throw new CreatorError("Creator not found", 404);
+  const canonicalId = result.data.merged_into_creator_profile_id || result.data.id;
   if (result.data.merged_into_creator_profile_id) {
     result = checkDb(await db.from("creator_profiles").select(CREATOR_PROFILE_COLUMNS)
       .eq("id", result.data.merged_into_creator_profile_id).maybeSingle(), "listProfiles");
     if (!result.data) throw new CreatorError("Merged creator profile target not found", 409);
   }
-  const identityIds = await getCreatorIdentityProfileIds(db, result.data.id);
-  const accounts = await listCreatorAccountsForProfiles(db, identityIds);
-  if (accounts.length === 0) accounts.push({
-    id: null, creator_profile_id: result.data.id, instagram_username: result.data.instagram_username,
-    instagram_profile_url: result.data.instagram_profile_url, followers_count: result.data.followers_count,
-    is_primary: true, legacy_projection: true
-  });
-  const canonicalId = result.data.id;
-  const projectedAccounts = accounts.map(account => account.creator_profile_id === canonicalId
-    ? account : { ...account, is_primary: false, primary_for_merged_profile: account.is_primary });
   const archiveEvents = result.data.archived_at
     ? checkDb(await db.from("creator_profile_events").select("id, event_kind, changed_by, occurred_at, snapshot, reason")
       .eq("creator_profile_id", canonicalId).order("occurred_at", { ascending: true }), "creatorProfileHistory").data || []
@@ -993,38 +736,11 @@ async function getCreatorProfile(db, id) {
     ? checkDb(await db.from("employee_users").select("id, employee_name").in("id", archiveActorIds), "creatorProfileHistory").data || []
     : [];
   const archiveActorNames = new Map(archiveActors.map(actor => [actor.id, actor.employee_name]));
-  return (await addCreatorAssigneeNames(db, [{ ...result.data, instagram_accounts: projectedAccounts,
+  return (await addCreatorAssigneeNames(db, [{ ...result.data,
     archive_history: archiveEvents.map(event => ({ ...event, changed_by_name: archiveActorNames.get(event.changed_by) || "Former team member" })) }]))[0];
 }
 
-async function resolveCreatorProfileIdForLegacyInfluencer(db, legacyInfluencerId) {
-  const sourceId = creatorId(legacyInfluencerId);
-  const rows = checkDb(await db.from("creator_works").select("creator_profile_id")
-    .eq("legacy_influencer_id", sourceId), "legacyCreatorProfileLookup").data || [];
-  const profileIds = [...new Set(rows.map(row => row.creator_profile_id).filter(Boolean))];
-  if (!profileIds.length) throw new CreatorError("This legacy Creator record has no normalized work profile link", 404);
-  if (profileIds.length !== 1) throw new CreatorError("This legacy Creator record links to multiple profiles; open the Creator List to choose the correct profile", 409);
-  return profileIds[0];
-}
 
-async function listCreatorAccountsForProfiles(db, profileIds) {
-  const result = await db.from("creator_accounts")
-    .select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count, is_primary, created_at, updated_at")
-    .in("creator_profile_id", profileIds).order("is_primary", { ascending: false }).order("created_at", { ascending: true });
-  if (result.error && ["42P01", "42703", "PGRST202", "PGRST204", "PGRST205"].includes(result.error.code)) return [];
-  return checkDb(result, "creatorAccounts").data || [];
-}
-
-async function listCreatorAccounts(db, profileId) {
-  creatorId(profileId);
-  const identityIds = await getCreatorIdentityProfileIds(db, profileId);
-  const canonicalId = identityIds[0];
-  const result = checkDb(await db.from("creator_accounts")
-    .select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count, is_primary, created_at, updated_at")
-    .in("creator_profile_id", identityIds).order("is_primary", { ascending: false }).order("created_at", { ascending: true }), "creatorAccounts");
-  return (result.data || []).map(account => account.creator_profile_id === canonicalId
-    ? account : { ...account, is_primary: false, primary_for_merged_profile: account.is_primary });
-}
 
 async function getCreatorIdentityProfileIds(db, profileId) {
   creatorId(profileId);
@@ -1037,48 +753,6 @@ async function getCreatorIdentityProfileIds(db, profileId) {
   return [...new Set([canonicalId, ...aliases.map(row => row.id)])];
 }
 
-async function addCreatorAccount(db, profileId, value) {
-  creatorId(profileId);
-  const account = normalizeCreatorAccount(value);
-  const owner = checkDb(await db.from("creator_profiles").select("id, archived_at, merged_into_creator_profile_id")
-    .eq("id", profileId).maybeSingle(), "creatorAccounts");
-  if (!owner.data) throw new CreatorError("Creator not found", 404);
-  if (owner.data.archived_at) throw new CreatorError("Archived creator profiles cannot have accounts added", 409);
-  if (owner.data.merged_into_creator_profile_id) throw new CreatorError("Add accounts to the canonical creator profile", 409);
-  try {
-    const saved = checkDb(await db.from("creator_accounts").insert({
-      creator_profile_id: profileId,
-      ...account,
-      is_primary: false
-    }).select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count, is_primary, created_at, updated_at").single(), "creatorAccount");
-    return saved.data;
-  } catch (error) {
-    if (error.status !== 409) throw error;
-    const existing = checkDb(await db.from("creator_accounts")
-      .select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count, is_primary, created_at, updated_at, released_at")
-      .eq("instagram_username", account.instagram_username).is("released_at", null).maybeSingle(), "creatorAccounts").data;
-    if (existing?.creator_profile_id === profileId) return existing;
-    throw error;
-  }
-}
-
-async function setCreatorPrimaryAccount(db, profileId, accountId) {
-  creatorId(profileId);
-  creatorId(accountId);
-  const result = checkDb(await db.from("creator_accounts")
-    .select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count")
-    .eq("id", accountId).eq("creator_profile_id", profileId).maybeSingle(), "creatorAccounts");
-  if (!result.data) throw new CreatorError("Instagram account not found for this creator", 404);
-  const primaryProfileUpdate = {
-    instagram_username: result.data.instagram_username,
-    instagram_profile_url: result.data.instagram_profile_url,
-    updated_at: new Date().toISOString()
-  };
-  if (result.data.followers_count !== null) primaryProfileUpdate.followers_count = result.data.followers_count;
-  const saved = checkDb(await db.from("creator_profiles").update(primaryProfileUpdate).eq("id", profileId).select("id").maybeSingle(), "creatorAccounts");
-  if (!saved.data) throw new CreatorError("Creator not found", 404);
-  return listCreatorAccounts(db, profileId);
-}
 
 async function createCreatorWork(db, profileId, body, actorId) {
   creatorId(profileId);
@@ -1116,13 +790,11 @@ async function assignCreatorToWork(db, workId, body, actorId = null) {
   const actor = actorId ? creatorId(actorId) : null;
   const input = objectInput(body, "Creator assignment");
   const creatorProfileId = creatorId(text(input.creator_profile_id, "Creator profile ID", 36, true));
-  const creatorAccountId = input.creator_account_id ? creatorId(input.creator_account_id) : null;
   const team = text(input.creator_team, "Work team", 20, true)?.toUpperCase();
   if (!["SOCIAL", "PERFORMANCE"].includes(team)) throw new CreatorError("Choose Social or Performance for this work");
   const result = await db.rpc("assign_creator_to_work_native", {
     p_creator_work_id: workId,
     p_creator_profile_id: creatorProfileId,
-    p_creator_account_id: creatorAccountId,
     p_creator_team: team,
     p_assigned_by: actor
   });
@@ -1164,21 +836,14 @@ async function listCreatorWorks(db, profileId) {
   const identityIds = await getCreatorIdentityProfileIds(db, profileId);
   const result = checkDb(await db.from("creator_works").select("*")
     .in("creator_profile_id", identityIds).order("created_at", { ascending: false }), "listWorks");
-  const works = result.data || [];
-  const latestSnapshots = await listLatestCreatorLegacySnapshots(
-    db, works.map(work => work.legacy_influencer_id), "listWorks"
-  );
-  return works.map(work => {
-    const sourceSnapshot = latestSnapshots.get(work.legacy_influencer_id)
-      || (work.work_data && typeof work.work_data === "object" ? work.work_data : {});
-    const status = creatorWorkStatus(work, sourceSnapshot);
+  return (result.data || []).map(work => {
+    const status = creatorWorkStatus(work);
     return {
       ...work,
-      work_data: sourceSnapshot,
       work_status: status,
-      rejection_reason: sourceSnapshot.rejection_reason || work.rejection_reason || null,
-      rejected_at: sourceSnapshot.rejected_at || work.rejected_at || null,
-      rejection_source: sourceSnapshot.rejection_source || work.rejection_source || null
+      rejection_reason: work.rejection_reason || null,
+      rejected_at: work.rejected_at || null,
+      rejection_source: work.rejection_source || null
     };
   });
 }
@@ -1224,10 +889,10 @@ async function listCreatorWorkDirectory(db, query = {}, actorId = null) {
   const { offset, limit } = pageOptions(query);
   const includeDetails = ["1", "true"].includes(String(query.includeDetails || "").toLowerCase());
   let workQuery = db.from("creator_works")
-    .select("id, creator_profile_id, creator_account_id, creator_team, work_number, title, work_brief, deadline_date, status_changed_at, work_status, creator_settlement_status, accepted_offer_id, accepted_deal_id, negotiation_started, assigned_team_member_id, is_on_hold, hold_set_at, hold_set_by, hold_released_at, hold_released_by, founder_decision, founder_decision_type, founder_decision_by, founder_decision_at, founder_offer_price, founder_decision_note, team_response_status, team_response_by, team_response_at, team_counter_price, team_response_note, legacy_influencer_id, work_data, created_at, updated_at, archived_at, archived_by, archive_reason", { count: "exact" });
+    .select("id, creator_profile_id, creator_account_id, creator_team, work_number, title, work_brief, deadline_date, status_changed_at, work_status, creator_settlement_status, accepted_offer_id, accepted_deal_id, negotiation_started, assigned_team_member_id, is_on_hold, hold_set_at, hold_set_by, hold_released_at, hold_released_by, founder_decision, founder_decision_type, founder_decision_by, founder_decision_at, founder_offer_price, founder_decision_note, team_response_status, team_response_by, team_response_at, team_counter_price, team_response_note, work_data, created_at, updated_at, archived_at, archived_by, archive_reason", { count: "exact" });
   if (!/^(?:1|true)$/i.test(String(query.includeArchived || ""))) workQuery = workQuery.is("archived_at", null);
   const result = checkDb(await workQuery
-    .order("created_at", { ascending: false }).range(offset, offset + limit - 1), "listWorks");
+    .order("created_at", { ascending: false }).order("id", { ascending: false }).range(offset, offset + limit - 1), "listWorks");
   const works = result.data || [];
   const unreadPromise = (async () => {
     const categoryByWork = new Map();
@@ -1306,27 +971,31 @@ async function listCreatorWorkDirectory(db, query = {}, actorId = null) {
   })();
   const workProfileIds = [...new Set(works.map(work => work.creator_profile_id).filter(Boolean))];
   const workAccountIds = [...new Set(works.map(work => work.creator_account_id).filter(Boolean))];
-  const [updateStates, legacySnapshots, contentStatusesResult, acceptedDealsResult, profilesResult, accountsResult, assignmentResult] = works.length
+  const [updateStates, acceptedDealsResult, profilesResult, accountsResult, assignmentResult, approvedPayablesResult, approvedRightsResult, rightsInstallmentsResult] = works.length
     ? await Promise.all([
       unreadPromise,
-      listLatestCreatorLegacySnapshots(db, works.map(work => work.legacy_influencer_id), "listWorks"),
-      db.from("creator_work_content_status")
-        .select("creator_work_id, required_units, delivered_units, content_status, unknown_history_units")
-        .in("creator_work_id", works.map(work => work.id)).then(result => checkDb(result, "listWorks")),
       db.from("creator_accepted_deals")
         .select("id, creator_work_id, accepted_offer_id, accepted_total, creator_amount, ad_rights_amount, amount_status, allocation_status, transfer_reconciliation_status, source_kind")
         .in("creator_work_id", works.map(work => work.id)).eq("is_current", true).then(result => checkDb(result, "listWorks")),
       workProfileIds.length ? db.from("creator_profiles").select(includeDetails ? "*" : "id, name, instagram_username, creator_team, assigned_team_member_id, found_by_employee_id, recorded_by_employee_id, merged_into_creator_profile_id, archived_at")
         .in("id", workProfileIds).then(result => checkDb(result, "listWorks")) : Promise.resolve({ data: [] }),
-      workAccountIds.length ? db.from("creator_accounts").select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count, is_primary, updated_at")
+      workAccountIds.length ? db.from("creator_accounts").select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count, updated_at")
         .in("id", workAccountIds).then(result => checkDb(result, "creatorAccounts")) : Promise.resolve({ data: [] }),
       includeDetails
         ? db.from("creator_work_assignment_history").select("id, creator_work_id, assigned_team_member_id, assigned_by, assigned_at, ended_at")
           .in("creator_work_id", works.map(work => work.id)).order("assigned_at", { ascending: true }).then(result => checkDb(result, "workAssignment"))
-        : Promise.resolve({ data: [] })
+        : Promise.resolve({ data: [] }),
+      db.from("creator_payables").select("id, creator_work_id, rights_purchase_id, amount, status, created_at")
+        .in("creator_work_id", works.map(work => work.id)).eq("status", "approved")
+        .then(result => checkDb(result, "approvedWorkPayables")),
+      db.from("creator_rights_purchases").select("id, creator_work_id, source_kind, created_at")
+        .in("creator_work_id", works.map(work => work.id)).eq("status", "approved")
+        .then(result => checkDb(result, "approvedWorkRights")),
+      db.from("creator_payables").select("rights_purchase_id")
+        .in("creator_work_id", works.map(work => work.id)).not("rights_purchase_id", "is", null)
+        .then(result => checkDb(result, "workRightsInstallments"))
     ])
-    : [new Map(), new Map(), { data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: [] }];
-  const contentStatusesByWork = new Map((contentStatusesResult.data || []).map(status => [status.creator_work_id, status]));
+    : [new Map(), { data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: [] }];
   const acceptedDealsByWork = new Map((acceptedDealsResult.data || []).map(deal => [deal.creator_work_id, deal]));
   const profiles = profilesResult.data || [];
   const mergedToIds = [...new Set(profiles.map(profile => profile.merged_into_creator_profile_id).filter(Boolean))];
@@ -1336,6 +1005,23 @@ async function listCreatorWorkDirectory(db, query = {}, actorId = null) {
   const profileRows = [...profiles, ...(canonicalProfilesResult.data || [])];
   const accountRows = accountsResult.data || [];
   const assignmentRows = assignmentResult.data || [];
+  const approvedPayablesByWork = new Map();
+  for (const payable of approvedPayablesResult.data || []) {
+    const rows = approvedPayablesByWork.get(payable.creator_work_id) || [];
+    rows.push(payable);
+    approvedPayablesByWork.set(payable.creator_work_id, rows);
+  }
+  const rightsWithInstallments = new Set((rightsInstallmentsResult.data || []).map(row => row.rights_purchase_id).filter(Boolean));
+  const approvedRightsByWork = new Map();
+  for (const purchase of approvedRightsResult.data || []) {
+    // Imported historical rights have no payment history and must not create
+    // an actionable payment-pending cue.
+    if (purchase.source_kind === "legacy_import") continue;
+    if (rightsWithInstallments.has(purchase.id)) continue;
+    const rows = approvedRightsByWork.get(purchase.creator_work_id) || [];
+    rows.push(purchase);
+    approvedRightsByWork.set(purchase.creator_work_id, rows);
+  }
   const employeeIds = [...new Set([
     ...profileRows.flatMap(profile => [profile.assigned_team_member_id, profile.found_by_employee_id, profile.recorded_by_employee_id]),
     ...works.flatMap(work => [work.assigned_team_member_id, work.team_response_by]),
@@ -1371,12 +1057,28 @@ async function listCreatorWorkDirectory(db, query = {}, actorId = null) {
       found_by_employee_name: work.found_by_employee_id ? employeeNames.get(work.found_by_employee_id) || "Former team member" : null,
       recorded_by_employee_name: work.recorded_by_employee_id ? employeeNames.get(work.recorded_by_employee_id) || "Former team member" : null
     })).map(work => {
-      const sourceSnapshot = legacySnapshots.get(work.legacy_influencer_id)
-        || (work.work_data && typeof work.work_data === "object" && !Array.isArray(work.work_data) ? work.work_data : {});
+      const sourceSnapshot = work.work_data && typeof work.work_data === "object" && !Array.isArray(work.work_data) ? work.work_data : {};
       const acceptedDeal = acceptedDealsByWork.get(work.id) || null;
+      const approvedPayables = approvedPayablesByWork.get(work.id) || [];
+      const approvedRightsAwaitingInstallment = approvedRightsByWork.get(work.id) || [];
+      const latestApprovedPayable = approvedPayables.reduce((latest, payable) =>
+        !latest || Date.parse(payable.created_at || "") > Date.parse(latest.created_at || "") ? payable : latest, null);
+      const latestApprovedRights = approvedRightsAwaitingInstallment.reduce((latest, purchase) =>
+        !latest || Date.parse(purchase.created_at || "") > Date.parse(latest.created_at || "") ? purchase : latest, null);
       const { work_data: _workData, ...directoryWork } = work;
       return {
         ...directoryWork,
+        approved_unpaid_payable_count: approvedPayables.length,
+        approved_unpaid_payable_total: approvedPayables.reduce((sum, payable) => sum + (Number(payable.amount) || 0), 0),
+        approved_unpaid_payables: approvedPayables.map(payable => ({
+          id: payable.id,
+          amount: payable.amount,
+          rights_purchase_id: payable.rights_purchase_id || null,
+          created_at: payable.created_at
+        })),
+        latest_approved_payable_at: latestApprovedPayable?.created_at || null,
+        approved_ad_rights_awaiting_installment_count: approvedRightsAwaitingInstallment.length,
+        latest_approved_ad_rights_at: latestApprovedRights?.created_at || null,
         has_unread_work_update: Boolean(updateStates.get(work.id)?.unreadIds?.length),
         unread_work_update_ids: updateStates.get(work.id)?.unreadIds || [],
         founder_update_categories: updateStates.get(work.id)?.categories || [],
@@ -1384,26 +1086,26 @@ async function listCreatorWorkDirectory(db, query = {}, actorId = null) {
         founder_update_ids_by_category: updateStates.get(work.id)?.unreadByCategory || {},
         founder_update_action_ids_by_category: updateStates.get(work.id)?.actionIdsByCategory || {},
         founder_update_latest_by_category: updateStates.get(work.id)?.latest || {},
-        work_status: creatorWorkStatus(work, sourceSnapshot),
-        content_status: contentStatusesByWork.get(work.id) || {
-          creator_work_id: work.id, required_units: 0, delivered_units: 0,
-          content_status: "deliverables_unknown", unknown_history_units: 0
-        },
+        work_status: creatorWorkStatus(work),
         accepted_offer_total: acceptedDeal?.accepted_total ?? null,
         accepted_deal: acceptedDeal,
         creator: profilesById.get(profilesById.get(work.creator_profile_id)?.merged_into_creator_profile_id)
           || profilesById.get(work.creator_profile_id) || null,
         creator_account: accountsById.get(work.creator_account_id) || null,
         original_creator_profile_id: work.creator_profile_id,
-        negotiation_decision: sourceSnapshot.negotiation_decision
-          || (work.founder_decision === "pending" ? "awaiting_founder_confirmation"
-            : work.team_response_status === "accepted" ? "team_accepted" : null),
-        rejection_reason: sourceSnapshot.rejection_reason || null,
-        rejected_at: sourceSnapshot.rejected_at || null,
-        rejection_source: sourceSnapshot.rejection_source || null,
+        negotiation_decision: work.founder_decision === "pending" ? "awaiting_founder_confirmation"
+          : work.team_response_status === "accepted" ? "team_accepted" : null,
+        rejection_reason: work.rejection_reason || null,
+        rejected_at: work.rejected_at || null,
+        rejection_source: work.rejection_source || null,
         team_response_by_name: work.team_response_by ? responseNames.get(work.team_response_by) || "Former team member" : null,
         ...(includeDetails ? { assignment_history: assignmentsByWork.get(work.id) || [] } : {}),
         work_data: includeDetails ? sourceSnapshot : {
+          work_date: sourceSnapshot.work_date || null,
+          historical_import: sourceSnapshot.historical_import === true,
+          payment_status: sourceSnapshot.payment_status || null,
+          total_paid_amount: sourceSnapshot.total_paid_amount ?? null,
+          paid_date: sourceSnapshot.paid_date || null,
           payment_invoice_path: sourceSnapshot.payment_invoice_path || null,
           payment_done_at: sourceSnapshot.payment_done_at || null,
           execution_saved_at: sourceSnapshot.execution_saved_at || null,
@@ -1413,6 +1115,213 @@ async function listCreatorWorkDirectory(db, query = {}, actorId = null) {
     }),
     total: result.count || 0,
     hasMore: offset + works.length < (result.count || 0)
+  };
+}
+
+function creatorWorkDirectoryPaymentState(work) {
+  if (["unpaid", "partially_paid", "fully_paid"].includes(work?.creator_settlement_status)) return work.creator_settlement_status;
+  if (work?.payment_done_at || work?.work_data?.payment_done_at) return "fully_paid";
+  if (work?.work_status === "payment_pending" || work?.payment_invoice_path || work?.work_data?.payment_invoice_path) return "payment_pending";
+  return null;
+}
+
+function creatorWorkDirectoryIsFullyPaid(work) {
+  return creatorWorkDirectoryPaymentState(work) === "fully_paid" || work?.work_status === "payment_complete";
+}
+
+function creatorWorkDirectoryStatusKey(work) {
+  if (work?.founder_decision === "pending") return "founder_pending";
+  if (work?.founder_decision === "approved" && work?.team_response_status === "pending") return "founder_response";
+  if (work?.payment_done_at || work?.work_data?.payment_done_at) return "payment_complete";
+  if (work?.creator_settlement_status === "fully_paid") return "payment_complete";
+  if (work?.work_status === "payment_pending" || work?.payment_invoice_path || work?.work_data?.payment_invoice_path) return "payment_pending";
+  if (work?.work_status === "payment_complete") return work?.work_data?.execution_saved_at ? "execution_complete" : "not_started";
+  return work?.work_status || "not_started";
+}
+
+function creatorWorkDirectoryIsComplete(work) {
+  return ["cancelled", "rejected"].includes(creatorWorkDirectoryStatusKey(work)) || creatorWorkDirectoryIsFullyPaid(work);
+}
+
+function creatorWorkDirectoryIsOverdue(work, todayIST) {
+  return Boolean(work?.deadline_date && !work?.archived_at && !creatorWorkDirectoryIsComplete(work)
+    && /^\d{4}-\d{2}-\d{2}$/.test(work.deadline_date) && work.deadline_date < todayIST);
+}
+
+function creatorWorkDirectoryISTDate(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(date).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function creatorWorkDirectoryQueueCategories(work) {
+  const categories = new Set(Array.isArray(work?.founder_update_categories) ? work.founder_update_categories : []);
+  if (work?.founder_decision === "approved" && work?.founder_decision_type === "founder_offer" && work?.team_response_status === "pending") {
+    categories.add("quotation_update");
+  }
+  if (Number(work?.approved_unpaid_payable_count) > 0) categories.add("payment_approval_update");
+  if (Number(work?.approved_ad_rights_awaiting_installment_count) > 0) categories.add("ad_rights_approval_update");
+  return [...categories];
+}
+
+function creatorWorkDirectoryHasPaymentPendingAction(work) {
+  const paymentState = creatorWorkDirectoryPaymentState(work);
+  const acceptedDeal = work?.accepted_deal;
+  const hasActionableAcceptedDeal = Boolean(work?.accepted_offer_id || (
+    work?.accepted_deal_id
+    && acceptedDeal?.amount_status === "known"
+    && acceptedDeal?.allocation_status === "itemized"
+    && ["linked", "native_accepted", "handler_reconciled"].includes(acceptedDeal?.transfer_reconciliation_status)
+  ));
+  const outstandingDealPayment = ["unpaid", "partially_paid"].includes(paymentState)
+    ? hasActionableAcceptedDeal
+    : paymentState === "payment_pending";
+  return outstandingDealPayment || Number(work?.approved_unpaid_payable_count) > 0
+    || Number(work?.approved_ad_rights_awaiting_installment_count) > 0;
+}
+
+function creatorWorkDirectoryMatches(work, filters, todayIST) {
+  const status = filters.status;
+  const categories = creatorWorkDirectoryQueueCategories(work);
+  const queueMatches = status === "founder_responded"
+    ? categories.some(category => ["quotation_update", "ad_rights_approval_update"].includes(category))
+    : status === "payment_pending" ? creatorWorkDirectoryHasPaymentPendingAction(work) : true;
+  const creator = work.creator || {};
+  const username = String(creator.instagram_username || "").toLowerCase().replace(/^@/, "");
+  const searchMatches = !filters.search || [creator.name, creator.instagram_username, username && `@${username}`, work.title]
+    .some(value => String(value || "").toLowerCase().includes(filters.search));
+  const assignedKey = work.assigned_team_member_id || work.assigned_team_member_name || "unassigned";
+  const createdDate = creatorWorkDirectoryISTDate(work.created_at);
+  const statusMatches = ["all", "founder_responded", "payment_pending"].includes(status)
+    || (status === "overdue" ? creatorWorkDirectoryIsOverdue(work, todayIST)
+      : status === "payment_complete" ? creatorWorkDirectoryIsFullyPaid(work)
+        : creatorWorkDirectoryStatusKey(work) === status);
+  const acceptedTotal = work.accepted_offer_total == null ? null : Number(work.accepted_offer_total);
+  return queueMatches && searchMatches && statusMatches
+    && (filters.team === "all" || work.creator_team === filters.team)
+    && (filters.assignee === "all" || String(assignedKey) === filters.assignee)
+    && (filters.minCost === null && filters.maxCost === null
+      || acceptedTotal !== null && Number.isFinite(acceptedTotal)
+        && (filters.minCost === null || acceptedTotal >= filters.minCost)
+        && (filters.maxCost === null || acceptedTotal <= filters.maxCost))
+    && (!filters.dateFrom || (createdDate && createdDate >= filters.dateFrom))
+    && (!filters.dateTo || (createdDate && createdDate <= filters.dateTo));
+}
+
+function creatorWorkDirectoryCounts(works, matchingWorks, todayIST) {
+  const updates = { quotation_update: 0, ad_rights_approval_update: 0, payment_approval_update: 0, payment_pending: 0 };
+  const status = {
+    all: works.length, founder_responded: 0, payment_pending: 0, overdue: 0,
+    founder_pending: 0, founder_response: 0, not_started: 0, approach_complete: 0,
+    negotiation_complete: 0, execution_complete: 0, payment_complete: 0, rejected: 0, cancelled: 0
+  };
+  for (const work of works) {
+    for (const category of creatorWorkDirectoryQueueCategories(work)) {
+      if (!Object.hasOwn(updates, category)) continue;
+      const actionIds = work.founder_update_action_ids_by_category?.[category] || [];
+      const projectedCount = category === "payment_approval_update" ? Number(work.approved_unpaid_payable_count)
+        : category === "ad_rights_approval_update" ? Number(work.approved_ad_rights_awaiting_installment_count) : 0;
+      updates[category] += projectedCount > 0 ? projectedCount : actionIds.length || 1;
+    }
+    if (creatorWorkDirectoryHasPaymentPendingAction(work)) updates.payment_pending += 1;
+    if (creatorWorkDirectoryIsOverdue(work, todayIST)) status.overdue += 1;
+    const workStatus = creatorWorkDirectoryStatusKey(work);
+    if (!["all", "founder_responded", "payment_pending", "payment_complete"].includes(workStatus) && Object.hasOwn(status, workStatus)) {
+      status[workStatus] += 1;
+    }
+    if (creatorWorkDirectoryIsFullyPaid(work)) status.payment_complete += 1;
+  }
+  status.founder_responded = updates.quotation_update + updates.ad_rights_approval_update;
+  status.payment_pending = updates.payment_pending;
+  return {
+    status,
+    updates,
+    matching: {
+      pending: matchingWorks.filter(work => ["founder_pending", "founder_response"].includes(creatorWorkDirectoryStatusKey(work))).length,
+      active: matchingWorks.filter(work => !work.archived_at && work.creator_profile_id && !creatorWorkDirectoryIsComplete(work)).length,
+      paymentPending: matchingWorks.filter(creatorWorkDirectoryHasPaymentPendingAction).length
+    }
+  };
+}
+
+async function loadCreatorWorkDirectorySnapshot(db, actorId, includeArchived) {
+  const works = [];
+  let offset = 0;
+  let hasMore = true;
+  while (hasMore) {
+    const page = await listCreatorWorkDirectory(db, {
+      offset,
+      limit: 100,
+      includeArchived: includeArchived ? "1" : "0"
+    }, actorId);
+    works.push(...page.data);
+    offset += page.data.length;
+    hasMore = page.hasMore && page.data.length > 0;
+  }
+  works.sort((left, right) => Date.parse(right.created_at || "") - Date.parse(left.created_at || "")
+    || String(right.id || "").localeCompare(String(left.id || "")));
+  const now = Date.now();
+  const todayIST = creatorWorkDirectoryISTDate(new Date(now));
+  return {
+    actorId: actorId == null ? null : String(actorId),
+    works,
+    counts: creatorWorkDirectoryCounts(works, works, todayIST),
+    expiresAt: now + CREATOR_WORK_DIRECTORY_SNAPSHOT_TTL_MS
+  };
+}
+
+async function listCreatorWorkDirectoryPage(db, query = {}, actorId = null) {
+  const { offset, limit } = pageOptions({ ...query, limit: query.limit ?? 25 });
+  if (limit > 25) throw new CreatorError("Work List pages are limited to 25 rows");
+  const includeArchived = /^(?:1|true)$/i.test(String(query.includeArchived || ""));
+  const ownerId = actorId == null ? null : String(actorId);
+  const now = Date.now();
+  for (const [key, record] of creatorWorkDirectorySnapshots) {
+    if (record.expiresAt <= now) creatorWorkDirectorySnapshots.delete(key);
+  }
+
+  let snapshotId = typeof query.snapshot === "string" ? query.snapshot : "";
+  let snapshot = snapshotId ? creatorWorkDirectorySnapshots.get(snapshotId) : null;
+  if (!snapshot || snapshot.actorId !== ownerId || snapshot.includeArchived !== includeArchived || snapshot.expiresAt <= now) {
+    snapshot = await loadCreatorWorkDirectorySnapshot(db, actorId, includeArchived);
+    snapshot.includeArchived = includeArchived;
+    snapshotId = randomUUID();
+    while (creatorWorkDirectorySnapshots.size >= CREATOR_WORK_DIRECTORY_SNAPSHOT_LIMIT) {
+      creatorWorkDirectorySnapshots.delete(creatorWorkDirectorySnapshots.keys().next().value);
+    }
+    creatorWorkDirectorySnapshots.set(snapshotId, snapshot);
+  } else {
+    snapshot.expiresAt = now + CREATOR_WORK_DIRECTORY_SNAPSHOT_TTL_MS;
+    creatorWorkDirectorySnapshots.delete(snapshotId);
+    creatorWorkDirectorySnapshots.set(snapshotId, snapshot);
+  }
+
+  const filters = {
+    search: String(query.search || "").trim().toLowerCase(),
+    status: String(query.status || "all"),
+    team: String(query.team || "all"),
+    assignee: String(query.assignee || "all"),
+    dateFrom: /^\d{4}-\d{2}-\d{2}$/.test(String(query.dateFrom || "")) ? String(query.dateFrom) : "",
+    dateTo: /^\d{4}-\d{2}-\d{2}$/.test(String(query.dateTo || "")) ? String(query.dateTo) : "",
+    minCost: query.minCost === undefined || query.minCost === "" ? null : Number(query.minCost),
+    maxCost: query.maxCost === undefined || query.maxCost === "" ? null : Number(query.maxCost)
+  };
+  if (!Number.isFinite(filters.minCost)) filters.minCost = null;
+  if (!Number.isFinite(filters.maxCost)) filters.maxCost = null;
+  const todayIST = creatorWorkDirectoryISTDate(new Date(now));
+  const matchingWorks = snapshot.works.filter(work => creatorWorkDirectoryMatches(work, filters, todayIST));
+  const data = matchingWorks.slice(offset, offset + limit);
+  const matchingCounts = creatorWorkDirectoryCounts(snapshot.works, matchingWorks, todayIST).matching;
+  return {
+    data,
+    total: matchingWorks.length,
+    directoryTotal: snapshot.works.length,
+    hasMore: offset + data.length < matchingWorks.length,
+    snapshot: snapshotId,
+    counts: { ...snapshot.counts, matching: matchingCounts }
   };
 }
 
@@ -1432,41 +1341,27 @@ async function countCreatorPendingApprovals(db) {
   return counts.reduce((sum, result) => sum + (checkDb(result, "countCreatorPendingApprovals").count || 0), 0);
 }
 
-async function listLatestCreatorLegacySnapshots(db, legacyIds, context, { excludeDeleted = false } = {}) {
-  const ids = [...new Set((legacyIds || []).filter(Boolean))];
-  if (!ids.length) return new Map();
-  const result = checkDb(await db.from("creator_legacy_latest_source_snapshot")
-    .select("source_id, event_kind, source_row")
-    .eq("source_table", "influencers")
-    .in("source_id", ids), context);
-  return new Map((result.data || [])
-    .filter(row => !excludeDeleted || row.event_kind !== "deleted")
-    .map(row => [row.source_id, row.source_row || {}]));
-}
-
 async function listCreatorFounderDecisionQueue(db) {
-  const result = checkDb(await db.from("creator_works")
-    .select("id, creator_profile_id, work_number, legacy_influencer_id, assigned_team_member_id, title, work_status, accepted_offer_id, negotiation_started, founder_decision, founder_decision_type, founder_offer_price, founder_decision_note, team_response_status, team_counter_price, created_at, updated_at")
-    .eq("founder_decision", "pending").order("updated_at", { ascending: false }), "listWorks");
+  const result = checkDb(await db.from('creator_works')
+    .select('id, creator_profile_id, work_number, assigned_team_member_id, title, work_status, work_data, accepted_offer_id, negotiation_started, founder_decision, founder_decision_type, founder_offer_price, founder_decision_note, team_response_status, team_counter_price, created_at, updated_at')
+    .eq('founder_decision', 'pending').order('updated_at', { ascending: false }), 'listWorks');
   const pendingWorks = result.data || [];
   if (!pendingWorks.length) return [];
   const profileIdsForLatest = [...new Set(pendingWorks.map(work => work.creator_profile_id).filter(Boolean))];
   const pendingProfilesResult = profileIdsForLatest.length
-    ? checkDb(await db.from("creator_profiles").select("id, last_work_number, merged_into_creator_profile_id")
-      .in("id", profileIdsForLatest), "listWorks")
+    ? checkDb(await db.from('creator_profiles').select('id, last_work_number, merged_into_creator_profile_id')
+      .in('id', profileIdsForLatest), 'listWorks')
     : { data: [] };
   const canonicalProfileIds = [...new Set((pendingProfilesResult.data || [])
     .map(profile => profile.merged_into_creator_profile_id || profile.id).filter(Boolean))];
   const [canonicalProfilesResult, mergedProfilesResult] = canonicalProfileIds.length
     ? await Promise.all([
-      db.from("creator_profiles").select("id, last_work_number, merged_into_creator_profile_id")
-        .in("id", canonicalProfileIds),
-      db.from("creator_profiles").select("id, last_work_number, merged_into_creator_profile_id")
-        .in("merged_into_creator_profile_id", canonicalProfileIds)
+      db.from('creator_profiles').select('id, last_work_number, merged_into_creator_profile_id').in('id', canonicalProfileIds),
+      db.from('creator_profiles').select('id, last_work_number, merged_into_creator_profile_id').in('merged_into_creator_profile_id', canonicalProfileIds)
     ])
     : [{ data: [], error: null }, { data: [], error: null }];
-  checkDb(canonicalProfilesResult, "listWorks");
-  checkDb(mergedProfilesResult, "listWorks");
+  checkDb(canonicalProfilesResult, 'listWorks');
+  checkDb(mergedProfilesResult, 'listWorks');
   const identityProfilesById = new Map([
     ...(pendingProfilesResult.data || []),
     ...(canonicalProfilesResult.data || []),
@@ -1474,9 +1369,8 @@ async function listCreatorFounderDecisionQueue(db) {
   ].map(profile => [profile.id, profile]));
   const identityProfileIds = [...identityProfilesById.keys()];
   const identityWorksResult = identityProfileIds.length
-    ? checkDb(await db.from("creator_works")
-      .select("id, creator_profile_id, work_number, created_at")
-      .in("creator_profile_id", identityProfileIds), "listWorks")
+    ? checkDb(await db.from('creator_works').select('id, creator_profile_id, work_number, created_at')
+      .in('creator_profile_id', identityProfileIds), 'listWorks')
     : { data: [] };
   const latestWorkByCanonicalProfile = new Map();
   for (const work of identityWorksResult.data || []) {
@@ -1484,7 +1378,7 @@ async function listCreatorFounderDecisionQueue(db) {
     if (!profile || profile.last_work_number !== work.work_number) continue;
     const canonicalId = profile.merged_into_creator_profile_id || profile.id;
     const previous = latestWorkByCanonicalProfile.get(canonicalId);
-    if (!previous || String(work.created_at || "") > String(previous.created_at || "")
+    if (!previous || String(work.created_at || '') > String(previous.created_at || '')
         || (work.created_at === previous.created_at && String(work.id) > String(previous.id))) {
       latestWorkByCanonicalProfile.set(canonicalId, work);
     }
@@ -1495,39 +1389,45 @@ async function listCreatorFounderDecisionQueue(db) {
     return canonicalId && latestWorkByCanonicalProfile.get(canonicalId)?.id === work.id;
   });
   if (!works.length) return [];
-  const assignedWorks = await addCreatorAssigneeNames(db, works);
-  const profileIds = [...new Set(works.map(work => work.creator_profile_id))];
-  const profilesResult = profileIds.length
-    ? checkDb(await db.from("creator_profiles").select("id, name, instagram_username, creator_team, assigned_team_member_id")
-      .in("id", profileIds), "listWorks")
-    : { data: [] };
-  const creators = await addCreatorAssigneeNames(db, profilesResult.data || []);
+  const workIds = works.map(work => work.id);
+  const [assignedWorks, profileRowsResult, offersResult, acceptedDealsResult] = await Promise.all([
+    addCreatorAssigneeNames(db, works),
+    db.from('creator_profiles').select('id, name, instagram_username, creator_team, assigned_team_member_id')
+      .in('id', [...new Set(works.map(work => work.creator_profile_id))]).then(result => checkDb(result, 'listWorks')),
+    db.from('creator_offers').select('id, creator_work_id, round_number, offer_party, total_amount, created_at')
+      .in('creator_work_id', workIds).order('round_number', { ascending: true }).order('created_at', { ascending: true })
+      .then(result => checkDb(result, 'listWorks')),
+    db.from('creator_accepted_deals').select('creator_work_id, accepted_total').in('creator_work_id', workIds)
+      .eq('is_current', true).then(result => checkDb(result, 'acceptedDeal'))
+  ]);
+  const creators = await addCreatorAssigneeNames(db, profileRowsResult.data || []);
   const creatorsById = new Map(creators.map(creator => [creator.id, creator]));
-  const legacyIds = works.map(work => work.legacy_influencer_id).filter(Boolean);
-  const legacySnapshots = await listLatestCreatorLegacySnapshots(db, legacyIds, "listWorks", { excludeDeleted: true });
-  const legacyColumns = ["id", "first_quote", "video_total", "ad_rights_total", "quotation", "negotiated_rate", "negotiation_decision", "negotiation_next_action", "accepted_quotation_price", "approach_remarks", "approach_concept_idea", "approach_concept_link", "approach_script_link", "approach_date", "approached_via"];
+  const offersByWork = new Map();
+  for (const offer of offersResult.data || []) {
+    const rows = offersByWork.get(offer.creator_work_id) || [];
+    rows.push(offer);
+    offersByWork.set(offer.creator_work_id, rows);
+  }
+  const acceptedDealsByWork = new Map((acceptedDealsResult.data || []).map(deal => [deal.creator_work_id, deal]));
   return assignedWorks.map(work => {
-    const sourceRow = legacySnapshots.get(work.legacy_influencer_id);
-    const legacy = sourceRow ? Object.fromEntries(legacyColumns.map(column => [column,
-      column === "id" ? work.legacy_influencer_id : sourceRow[column] ?? null
-    ])) : null;
-    const legacyFounderRequest = legacy?.negotiation_decision === "awaiting_founder_confirmation"
-      || legacy?.negotiation_decision === "above_closing_rate";
-    return ({
-    ...work,
-    creator: creatorsById.get(work.creator_profile_id) || null,
-    quote: legacy,
-    // Explicit requests use the current negotiation rate; the saved work
-    // counter can be stale from a previous decision on this work.
-    team_counter_price: legacyFounderRequest
-      ? legacy?.negotiated_rate ?? legacy?.accepted_quotation_price ?? work.team_counter_price ?? null
-      : work.team_counter_price ?? legacy?.accepted_quotation_price ?? legacy?.negotiated_rate ?? null,
-    founder_request_reason: legacy?.negotiation_decision === "awaiting_founder_confirmation"
-      ? "₹15,000+ deal"
-      : legacy?.negotiation_decision === "above_closing_rate"
-        ? "Above 30% limit"
-        : null
-    });
+    const workOffers = offersByWork.get(work.id) || [];
+    const openingCreatorOffer = workOffers.find(offer => offer.offer_party === 'CREATOR') || null;
+    const latestOffer = workOffers[workOffers.length - 1] || null;
+    const acceptedDeal = acceptedDealsByWork.get(work.id) || null;
+    const workData = work.work_data && typeof work.work_data === 'object' ? work.work_data : {};
+    return {
+      ...work,
+      creator: creatorsById.get(work.creator_profile_id) || null,
+      quote: {
+        id: work.creator_profile_id,
+        creator_profile_id: work.creator_profile_id,
+        quotation: openingCreatorOffer?.total_amount ?? workData.creator_quoted_amount ?? null,
+        accepted_quotation_price: acceptedDeal?.accepted_total ?? workData.final_amount ?? null,
+        negotiated_rate: latestOffer?.total_amount ?? work.team_counter_price ?? null
+      },
+      team_counter_price: work.team_counter_price ?? latestOffer?.total_amount ?? null,
+      founder_request_reason: work.founder_decision_note || work.founder_decision_type || null
+    };
   });
 }
 
@@ -1548,7 +1448,7 @@ async function listCreatorApprovalRequests(db, query = {}) {
     .map(request => request.target_id).filter(Boolean))];
   const rightsPurchaseIds = [...new Set(requests.filter(request => request.request_kind === "AD_RIGHTS" && request.target_kind === "RIGHTS_PURCHASE")
     .map(request => request.target_id).filter(Boolean))];
-  const [worksResult, offerRows, payableRows, rightsPurchaseRows, rightsInvoiceRows, payableFiles] = workIds.length
+  const [worksResult, offerRows, payableRows, rightsPurchaseRows, payableFiles] = workIds.length
     ? await Promise.all([
       db.from("creator_works").select("id, creator_profile_id, creator_account_id, work_number, title, creator_team, work_status, assigned_team_member_id")
         .in("id", workIds).then(result => checkDb(result, "listCreatorApprovalRequests")),
@@ -1560,12 +1460,10 @@ async function listCreatorApprovalRequests(db, query = {}) {
         .in("id", payableIds).then(result => checkDb(result, "listCreatorApprovalRequests").data || []) : Promise.resolve([]),
       rightsPurchaseIds.length ? db.from("creator_rights_purchases").select("id, creator_work_id, purchase_kind, monthly_rate, whole_months, total_amount, execution_link, status, created_at")
         .in("id", rightsPurchaseIds).then(result => checkDb(result, "listCreatorApprovalRequests").data || []) : Promise.resolve([]),
-      rightsPurchaseIds.length ? db.from("creator_rights_purchase_invoice_files").select("id, rights_purchase_id, file_name, content_type, file_size_bytes")
-        .in("rights_purchase_id", rightsPurchaseIds).is("deleted_at", null).then(result => checkDb(result, "listCreatorApprovalRequests").data || []) : Promise.resolve([]),
       payableIds.length ? db.from("creator_payable_invoice_files").select("id, payable_id, file_name, content_type, file_size_bytes")
         .in("payable_id", payableIds).is("deleted_at", null).then(result => checkDb(result, "listCreatorApprovalRequests").data || []) : Promise.resolve([])
     ])
-    : [{ data: [] }, [], [], [], [], []];
+    : [{ data: [] }, [], [], [], []];
   const employeeIds = [...new Set((worksResult.data || []).map(work => work.assigned_team_member_id).filter(Boolean))];
   const profileIds = [...new Set((worksResult.data || []).map(work => work.creator_profile_id).filter(Boolean))];
   const [employeeRows, profilesResult] = await Promise.all([
@@ -1574,7 +1472,7 @@ async function listCreatorApprovalRequests(db, query = {}) {
         .then(result => checkDb(result, "assignee").data || [])
       : Promise.resolve([]),
     profileIds.length
-      ? db.from("creator_profiles").select("id, name, instagram_username, instagram_profile_url, creator_team, content_categories, content_language, city, followers_count, highest_reel_views, audience_location, ads_running_currently, previously_worked, relationship_status, total_amount_spent, updated_at, merged_into_creator_profile_id")
+      ? db.from("creator_profiles").select("id, name, instagram_username, instagram_profile_url, creator_team, content_categories, content_language, location, followers_count, ads_running_currently, previously_worked, relationship_status, total_amount_spent, updated_at, merged_into_creator_profile_id")
         .in("id", profileIds).then(result => checkDb(result, "listCreatorApprovalRequests"))
       : Promise.resolve({ data: [] })
   ]);
@@ -1587,7 +1485,7 @@ async function listCreatorApprovalRequests(db, query = {}) {
   const canonicalIds = [...new Set((profilesResult.data || []).map(profile => profile.merged_into_creator_profile_id).filter(Boolean))]
     .filter(id => !profilesById.has(id));
   if (canonicalIds.length) {
-    const canonicalProfiles = checkDb(await db.from("creator_profiles").select("id, name, instagram_username, instagram_profile_url, creator_team, content_categories, content_language, city, followers_count, highest_reel_views, audience_location, ads_running_currently, previously_worked, relationship_status, total_amount_spent, updated_at, merged_into_creator_profile_id")
+    const canonicalProfiles = checkDb(await db.from("creator_profiles").select("id, name, instagram_username, instagram_profile_url, creator_team, content_categories, content_language, location, followers_count, ads_running_currently, previously_worked, relationship_status, total_amount_spent, updated_at, merged_into_creator_profile_id")
       .in("id", canonicalIds), "listCreatorApprovalRequests").data || [];
     for (const profile of canonicalProfiles) profilesById.set(profile.id, profile);
   }
@@ -1606,11 +1504,6 @@ async function listCreatorApprovalRequests(db, query = {}) {
   }
   const payablesById = new Map(payableRows.map(payable => [payable.id, payable]));
   const rightsPurchaseById = new Map(rightsPurchaseRows.map(purchase => [purchase.id, purchase]));
-  const rightsInvoicesByPurchase = new Map();
-  for (const file of rightsInvoiceRows) {
-    if (!rightsInvoicesByPurchase.has(file.rights_purchase_id)) rightsInvoicesByPurchase.set(file.rights_purchase_id, []);
-    rightsInvoicesByPurchase.get(file.rights_purchase_id).push(file);
-  }
   const payableFilesById = new Map();
   for (const file of payableFiles) {
     if (!payableFilesById.has(file.payable_id)) payableFilesById.set(file.payable_id, []);
@@ -1623,8 +1516,10 @@ async function listCreatorApprovalRequests(db, query = {}) {
       const creatorAccount = work ? accountsById.get(work.creator_account_id) || null : null;
       const workOffers = offersByWork.get(request.creator_work_id) || [];
       const requestedOffer = request.target_kind === "OFFER" ? offersById.get(request.target_id) || null : null;
-      const creatorOpeningOffer = workOffers.find(offer => offer.offer_party === "CREATOR") || null;
-      const creatorOffer = requestedOffer?.offer_party === "CREATOR" ? requestedOffer : creatorOpeningOffer;
+      const latestCreatorOffer = [...workOffers].reverse().find(offer => offer.offer_party === "CREATOR") || null;
+      const latestTeamOffer = [...workOffers].reverse().find(offer => offer.offer_party === "TEAM") || null;
+      const latestFounderOffer = [...workOffers].reverse().find(offer => offer.offer_party === "FOUNDER") || null;
+      const creatorOffer = requestedOffer?.offer_party === "CREATOR" ? requestedOffer : latestCreatorOffer;
       const ourOffer = requestedOffer && ["TEAM", "FOUNDER"].includes(requestedOffer.offer_party)
         ? requestedOffer
         : [...workOffers].reverse().find(offer => ["TEAM", "FOUNDER"].includes(offer.offer_party)
@@ -1634,13 +1529,15 @@ async function listCreatorApprovalRequests(db, query = {}) {
         work: work ? { ...work, creator_account: creatorAccount } : null,
         creator_offer: creatorOffer,
         our_offer: ourOffer,
+        creator_rate_offer: latestCreatorOffer,
+        team_rate_offer: latestTeamOffer,
+        founder_rate_offer: latestFounderOffer,
         payable: payablesById.has(request.target_id) ? {
           ...payablesById.get(request.target_id),
           invoice_files: payableFilesById.get(request.target_id) || []
         } : null,
         rights_purchase: rightsPurchaseById.has(request.target_id) ? {
-          ...rightsPurchaseById.get(request.target_id),
-          invoice_files: rightsInvoicesByPurchase.get(request.target_id) || []
+          ...rightsPurchaseById.get(request.target_id)
         } : null,
         creator: profile?.merged_into_creator_profile_id
           ? profilesById.get(profile.merged_into_creator_profile_id) || profile
@@ -1802,14 +1699,10 @@ async function getCreatorWorkPendingPriceApproval(db, workId) {
 
 async function listCreatorPayables(db, workId, { includeRightsPurchases = false } = {}) {
   creatorId(workId);
-  const work = checkDb(await db.from("creator_works").select("id, accepted_offer_id, accepted_deal_id, creator_settlement_status, legacy_influencer_id, assigned_team_member_id, founder_decision, team_response_status, archived_at")
+  const work = checkDb(await db.from("creator_works").select("id, accepted_offer_id, accepted_deal_id, creator_settlement_status, assigned_team_member_id, founder_decision, team_response_status, archived_at")
     .eq("id", workId).maybeSingle(), "creatorPayable").data;
   if (!work) throw new CreatorError("Creator work not found", 404);
-  const [legacyResult, acceptedDealResult, payableResult, balanceResult, reconciliationResult, allRightsPurchasesResult] = await Promise.all([
-    work.legacy_influencer_id
-      ? db.from("creator_legacy_payment_history").select("source_event, payment_done_at")
-        .eq("source_influencer_id", work.legacy_influencer_id).order("source_version", { ascending: false }).limit(1).maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
+  const [acceptedDealResult, payableResult, balanceResult, allRightsPurchasesResult] = await Promise.all([
     db.from("creator_accepted_deals")
       .select("id, accepted_offer_id, accepted_total, creator_amount, ad_rights_amount, amount_status, allocation_status, transfer_reconciliation_status, source_kind, historical_only, source_snapshot")
       .eq("creator_work_id", workId).eq("is_current", true).maybeSingle(),
@@ -1817,18 +1710,12 @@ async function listCreatorPayables(db, workId, { includeRightsPurchases = false 
       .eq("creator_work_id", workId).order("created_at", { ascending: true }),
     db.from("creator_payable_balances").select("accepted_total, accepted_creator_total, accepted_ad_rights_total, paid_total, paid_creator_amount, paid_ad_rights_amount, reserved_total, outstanding_balance, outstanding_creator_amount, outstanding_ad_rights_amount, settlement_status, accepted_deal_id, amount_available, reconciliation_status")
       .eq("creator_work_id", workId).maybeSingle(),
-    db.from("creator_accepted_deal_reconciliations")
-      .select("id, original_accepted_deal_id, replacement_accepted_deal_id, reconciled_by, reconciled_at, accepted_total, creator_amount, ad_rights_amount, note, evidence_file_name, evidence_content_type, evidence_size_bytes, settlement_ready, settlement_hold_reason")
-      .eq("creator_work_id", workId).order("reconciled_at", { ascending: false }),
     includeRightsPurchases
       ? db.from("creator_rights_purchases")
         .select("id, creator_work_id, purchase_kind, source_kind, monthly_rate, whole_months, total_amount, execution_link, status, created_by, created_at")
         .eq("creator_work_id", workId).order("created_at", { ascending: true })
       : Promise.resolve({ data: [], error: null })
   ]);
-  const legacy = checkDb(legacyResult, "creatorPayable").data;
-  work.legacy_payment_done_at = legacy?.source_event === "deleted" ? null : legacy?.payment_done_at || null;
-  work.legacy_payment_history_present = Boolean(legacy && legacy.source_event !== "deleted");
   const acceptedDeal = checkDb(acceptedDealResult, "creatorPayable").data || null;
   if (acceptedDeal?.accepted_offer_id) {
     const acceptedOfferResult = checkDb(await db.from("creator_offers")
@@ -1880,16 +1767,13 @@ async function listCreatorPayables(db, workId, { includeRightsPurchases = false 
     };
   const ids = payables.map(payable => payable.id);
   const purchaseIds = rightsPurchaseRows.map(purchase => purchase.id);
-  const [fileResult, paymentResult, requestResult, rightsFileResult, rightsRequestResult] = await Promise.all([
+  const [fileResult, paymentResult, requestResult, rightsRequestResult] = await Promise.all([
     ids.length ? db.from("creator_payable_invoice_files").select("id, payable_id, file_name, content_type, file_size_bytes, uploaded_by, uploaded_at, deleted_by, deleted_at, delete_reason")
       .in("payable_id", ids).order("uploaded_at", { ascending: true }) : Promise.resolve({ data: [], error: null }),
     ids.length ? db.from("creator_payments").select("id, payable_id, amount, marked_paid_by, marked_paid_at, note").in("payable_id", ids)
       : Promise.resolve({ data: [], error: null }),
     ids.length ? db.from("creator_approval_requests").select("id, target_id, status, requested_by, requested_at, decided_by, decided_at, decision_reason")
       .eq("request_kind", "PAYMENT").in("target_id", ids) : Promise.resolve({ data: [], error: null }),
-    includeRightsPurchases && purchaseIds.length ? db.from("creator_rights_purchase_invoice_files")
-      .select("id, rights_purchase_id, file_name, content_type, file_size_bytes, uploaded_by, uploaded_at, deleted_by, deleted_at, delete_reason")
-      .in("rights_purchase_id", purchaseIds).order("uploaded_at", { ascending: true }) : Promise.resolve({ data: [], error: null }),
     includeRightsPurchases && purchaseIds.length ? db.from("creator_approval_requests")
       .select("id, target_id, status, requested_by, requested_at, decided_by, decided_at, decision_reason")
       .eq("request_kind", "AD_RIGHTS").eq("target_kind", "RIGHTS_PURCHASE").in("target_id", purchaseIds)
@@ -1898,13 +1782,10 @@ async function listCreatorPayables(db, workId, { includeRightsPurchases = false 
   const files = checkDb(fileResult, "creatorPayable").data || [];
   const payments = checkDb(paymentResult, "creatorPayable").data || [];
   const requests = checkDb(requestResult, "creatorPayable").data || [];
-  const rightsFiles = checkDb(rightsFileResult, "creatorRightsPurchase").data || [];
   const rightsRequests = checkDb(rightsRequestResult, "creatorRightsPurchase").data || [];
-  const reconciliations = checkDb(reconciliationResult, "acceptedDealReconciliation").data || [];
   const employeeIds = [...new Set([
     work.assigned_team_member_id,
-    ...payments.map(payment => payment.marked_paid_by),
-    ...reconciliations.map(row => row.reconciled_by)
+    ...payments.map(payment => payment.marked_paid_by)
   ].filter(Boolean))];
   const employeeRows = employeeIds.length
     ? checkDb(await db.from("employee_users").select("id, employee_name").in("id", employeeIds), "creatorPayable").data || []
@@ -1913,12 +1794,6 @@ async function listCreatorPayables(db, workId, { includeRightsPurchases = false 
   work.assigned_team_member_name = work.assigned_team_member_id
     ? employeeNames.get(work.assigned_team_member_id) || "Former team member" : null;
   const paymentActorNames = employeeNames;
-  const reconcilerNames = employeeNames;
-  const reconciliationHistory = reconciliations.map(row => ({
-    ...row,
-    reconciled_by_name: row.reconciled_by ? reconcilerNames.get(row.reconciled_by) || "Former team member" : null
-  }));
-  const reconciliation = reconciliationHistory[0] || null;
   const filesByPayable = new Map();
   for (const file of files) {
     if (!filesByPayable.has(file.payable_id)) filesByPayable.set(file.payable_id, []);
@@ -1935,11 +1810,6 @@ async function listCreatorPayables(db, workId, { includeRightsPurchases = false 
     payment: paymentsByPayable.get(payable.id) || null,
     approval_request: requestsByPayable.get(payable.id) || null
   }));
-  const rightsFilesByPurchase = new Map();
-  for (const file of rightsFiles) {
-    if (!rightsFilesByPurchase.has(file.rights_purchase_id)) rightsFilesByPurchase.set(file.rights_purchase_id, []);
-    rightsFilesByPurchase.get(file.rights_purchase_id).push(file);
-  }
   const rightsRequestsByPurchase = new Map(rightsRequests.map(request => [request.target_id, request]));
   const rightsPurchaseSummaries = includeRightsPurchases ? rightsPurchaseRows.map(purchase => {
     const installments = payableRows.filter(payable => payable.rights_purchase_id === purchase.id);
@@ -1951,32 +1821,15 @@ async function listCreatorPayables(db, workId, { includeRightsPurchases = false 
       outstanding_balance: Math.max(0, Number(purchase.total_amount || 0) - paidAmount),
       reserved_amount: reservedAmount,
       available_balance: Math.max(0, Number(purchase.total_amount || 0) - reservedAmount),
-      invoice_files: rightsFilesByPurchase.get(purchase.id) || [],
       approval_request: rightsRequestsByPurchase.get(purchase.id) || null
     };
   }) : undefined;
   return {
     work,
     balance,
-    reconciliation,
-    reconciliations: reconciliationHistory,
     data: payableRows,
     ...(includeRightsPurchases ? { rights_purchases: rightsPurchaseSummaries } : {})
   };
-}
-
-async function reconcileCreatorAcceptedDeal(db, workId, value, actorId) {
-  void db; void workId; void value; void actorId;
-  throw new CreatorError("Incomplete legacy accepted-deal records are historical only and cannot be reconciled or made payable.", 409);
-}
-
-async function getCreatorAcceptedDealReconciliationFilePath(db, workId, reconciliationId) {
-  creatorId(workId); creatorId(reconciliationId);
-  const result = checkDb(await db.from("creator_accepted_deal_reconciliations")
-    .select("id, creator_work_id, evidence_storage_bucket, evidence_storage_path, evidence_file_name")
-    .eq("id", reconciliationId).eq("creator_work_id", workId).maybeSingle(), "acceptedDealReconciliationFile");
-  if (!result.data?.evidence_storage_path) throw new CreatorError("Reconciliation evidence file not found", 404);
-  return result.data;
 }
 
 async function createCreatorPayable(db, workId, value, actorId) {
@@ -2014,21 +1867,10 @@ async function listCreatorRightsPurchases(db, workId, preloadedPayables = null) 
     .eq("creator_work_id", workId).order("created_at", { ascending: true }), "creatorRightsPurchase").data || [];
   const purchaseIds = purchaseRows.map(purchase => purchase.id);
   if (!purchaseIds.length) return { work, data: [] };
-  const [fileResult, requestResult] = await Promise.all([
-    db.from("creator_rights_purchase_invoice_files")
-      .select("id, rights_purchase_id, file_name, content_type, file_size_bytes, uploaded_by, uploaded_at, deleted_by, deleted_at, delete_reason")
-      .in("rights_purchase_id", purchaseIds).order("uploaded_at", { ascending: true }),
-    db.from("creator_approval_requests")
+  const requestResult = await db.from("creator_approval_requests")
       .select("id, target_id, status, requested_by, requested_at, decided_by, decided_at, decision_reason")
-      .eq("request_kind", "AD_RIGHTS").eq("target_kind", "RIGHTS_PURCHASE").in("target_id", purchaseIds)
-  ]);
-  const files = checkDb(fileResult, "creatorRightsPurchase").data || [];
+      .eq("request_kind", "AD_RIGHTS").eq("target_kind", "RIGHTS_PURCHASE").in("target_id", purchaseIds);
   const requests = checkDb(requestResult, "creatorRightsPurchase").data || [];
-  const filesByPurchase = new Map();
-  for (const file of files) {
-    if (!filesByPurchase.has(file.rights_purchase_id)) filesByPurchase.set(file.rights_purchase_id, []);
-    filesByPurchase.get(file.rights_purchase_id).push(file);
-  }
   const requestsByPurchase = new Map(requests.map(request => [request.target_id, request]));
   const payableHistoryResult = preloadedPayables || await listCreatorPayables(db, workId);
   work.assigned_team_member_name = payableHistoryResult.work.assigned_team_member_name || null;
@@ -2043,7 +1885,6 @@ async function listCreatorRightsPurchases(db, workId, preloadedPayables = null) 
       outstanding_balance: Math.max(0, Number(purchase.total_amount || 0) - paidAmount),
       reserved_amount: reservedAmount,
       available_balance: Math.max(0, Number(purchase.total_amount || 0) - reservedAmount),
-      invoice_files: filesByPurchase.get(purchase.id) || [],
       approval_request: requestsByPurchase.get(purchase.id) || null
     };
   }) };
@@ -2055,8 +1896,8 @@ async function getCreatorWorkPaymentSummary(db, workId) {
   // rights panel only needs purchase terms and balance values; omit the same installments
   // nested a second time to keep this combined response smaller.
   const rightsPurchaseSummaries = (payables.rights_purchases || []).map(({ installments, ...purchase }) => purchase);
-  return { work: payables.work, balance: payables.balance, reconciliation: payables.reconciliation,
-    reconciliations: payables.reconciliations, data: payables.data, rights_purchases: rightsPurchaseSummaries };
+  return { work: payables.work, balance: payables.balance,
+    data: payables.data, rights_purchases: rightsPurchaseSummaries };
 }
 
 async function createCreatorRightsPurchase(db, workId, value, actorId) {
@@ -2068,7 +1909,7 @@ async function createCreatorRightsPurchase(db, workId, value, actorId) {
   if (rate === null || Number(rate) <= 0) throw new CreatorError("Enter a positive monthly AD Rights rate");
   const months = exactInteger(input.whole_months, "AD Rights duration");
   if (months === null || BigInt(months) < 1n || BigInt(months) > 1200n) throw new CreatorError("AD Rights duration must be between 1 and 1,200 whole months");
-  const executionLink = httpUrl(input.execution_link, "Execution link", true);
+  const executionLink = httpUrl(input.execution_link, "Creator content or campaign URL", false);
   const result = await db.rpc("create_creator_rights_purchase", {
     p_creator_work_id: workId, p_monthly_rate: rate, p_whole_months: Number(months),
     p_execution_link: executionLink, p_actor_id: actor
@@ -2079,17 +1920,11 @@ async function createCreatorRightsPurchase(db, workId, value, actorId) {
   return checkDb(result, "creatorRightsPurchase").data;
 }
 
-async function insertUniqueCreatorInvoiceAssociations(db, { table, ownerField, ownerId, rows, context, isRightsPurchase = false }) {
+async function insertUniqueCreatorInvoiceAssociations(db, { table, ownerField, ownerId, rows, context }) {
   const requested = new Map();
   for (const row of rows) {
     const key = `${row.storage_bucket}\0${row.storage_path}`;
     if (!requested.has(key)) requested.set(key, row); // Keep the first filename for identical bytes in one owner set.
-  }
-  if (isRightsPurchase) {
-    const purchase = checkDb(await db.from("creator_rights_purchases").select("id,status")
-      .eq("id", ownerId).maybeSingle(), context).data;
-    if (!purchase) throw new CreatorError("AD Rights purchase not found", 404);
-    if (!["draft", "pending"].includes(purchase.status)) throw new CreatorError("This AD Rights invoice set is closed to changes", 409);
   }
   const loadExisting = async () => {
     const result = checkDb(await db.from(table)
@@ -2109,19 +1944,10 @@ async function insertUniqueCreatorInvoiceAssociations(db, { table, ownerField, o
       continue;
     }
     const isUniqueRace = result.error.code === "23505";
-    const mayBeRightsSetRace = isRightsPurchase && result.error.code === "23514";
-    if (!isUniqueRace && !mayBeRightsSetRace) checkDb(result, context);
-    // A concurrent request may win the owner/path index (23505) or lock the
-    // AD Rights invoice set after inserting these same paths (23514). Treat
-    // either as idempotent only if a fresh pre-approval read finds every path.
-    if (mayBeRightsSetRace) {
-      const freshPurchase = checkDb(await db.from("creator_rights_purchases").select("id,status")
-        .eq("id", ownerId).maybeSingle(), context).data;
-      if (!freshPurchase || !["draft", "pending"].includes(freshPurchase.status)) checkDb(result, context);
-    }
+    if (!isUniqueRace) checkDb(result, context);
+    // A concurrent request may win the owner/path index. Treat that as
+    // idempotent only if a fresh read finds every requested path.
     existing = await loadExisting();
-    if (mayBeRightsSetRace && [...requested.keys()].every(key => existing.has(key))) break;
-    if (mayBeRightsSetRace) checkDb(result, context);
     if (attempt === 2 && [...requested.keys()].some(key => !existing.has(key) && !inserted.has(key))) {
       throw new CreatorError("Invoice attachments changed concurrently. Reload and retry.", 409);
     }
@@ -2129,26 +1955,6 @@ async function insertUniqueCreatorInvoiceAssociations(db, { table, ownerField, o
   const unresolved = [...requested.keys()].filter(key => !existing.has(key) && !inserted.has(key));
   if (unresolved.length) throw new CreatorError("Invoice attachment could not be saved. Reload and retry.", 409);
   return [...requested.keys()].map(key => inserted.get(key) || existing.get(key));
-}
-
-async function addCreatorRightsPurchaseInvoiceFiles(db, purchaseId, files, actorId) {
-  creatorId(purchaseId);
-  if (!Array.isArray(files) || files.length < 1 || files.length > 50) throw new CreatorError("Upload between 1 and 50 AD Rights invoice files");
-  const actor = actorId ? creatorId(actorId) : null;
-  if (!actor) throw new CreatorError("Uploader identity is required", 403);
-  const rows = files.map(file => ({
-    rights_purchase_id: purchaseId, storage_bucket: file.storage_bucket, storage_path: file.storage_path,
-    file_name: text(file.file_name, "Invoice file name", 255, true),
-    content_type: text(file.content_type, "Invoice content type", 120, true),
-    file_size_bytes: Number(file.file_size_bytes), uploaded_by: actor
-  }));
-  for (const row of rows) {
-    if (!row.storage_bucket || !row.storage_path || !Number.isInteger(row.file_size_bytes) || row.file_size_bytes < 1 || row.file_size_bytes > 20 * 1024 * 1024) {
-      throw new CreatorError("Each AD Rights invoice must be 20 MB or smaller");
-    }
-  }
-  return insertUniqueCreatorInvoiceAssociations(db, { table: "creator_rights_purchase_invoice_files", ownerField: "rights_purchase_id",
-    ownerId: purchaseId, rows, context: "creatorRightsInvoice", isRightsPurchase: true });
 }
 
 async function submitCreatorRightsPurchase(db, purchaseId, actorId) {
@@ -2160,27 +1966,6 @@ async function submitCreatorRightsPurchase(db, purchaseId, actorId) {
   if (result.error?.code === "42501") throw new CreatorError(result.error.message || "Only the purchase handler may submit it", 403);
   if (["23514", "22023", "40001"].includes(result.error?.code)) throw new CreatorError(result.error.message || "AD Rights purchase could not be submitted", 409);
   return checkDb(result, "creatorRightsPurchase").data;
-}
-
-async function getCreatorRightsPurchaseInvoicePath(db, purchaseId, fileId) {
-  creatorId(purchaseId); creatorId(fileId);
-  const result = checkDb(await db.from("creator_rights_purchase_invoice_files")
-    .select("id, rights_purchase_id, storage_bucket, storage_path, file_name, content_type")
-    .eq("id", fileId).eq("rights_purchase_id", purchaseId).is("deleted_at", null).maybeSingle(), "creatorRightsInvoice");
-  if (!result.data) throw new CreatorError("AD Rights invoice file not found", 404);
-  return { ...result.data, ...await resolveCreatorDocumentStorage(db, result.data.storage_bucket, result.data.storage_path, "creatorRightsInvoice") };
-}
-
-async function deleteCreatorRightsPurchaseInvoice(db, purchaseId, fileId, actorId, reason) {
-  creatorId(purchaseId); creatorId(fileId);
-  const actor = actorId ? creatorId(actorId) : null;
-  if (!actor) throw new CreatorError("Founder identity is required", 403);
-  const result = checkDb(await db.from("creator_rights_purchase_invoice_files").update({
-    deleted_by: actor, deleted_at: new Date().toISOString(), delete_reason: text(reason, "Deletion note", 1000)
-  }).eq("id", fileId).eq("rights_purchase_id", purchaseId).is("deleted_at", null)
-    .select("id, storage_bucket, storage_path, file_name, deleted_at").maybeSingle(), "creatorRightsInvoice");
-  if (!result.data) throw new CreatorError("AD Rights invoice is already deleted or unavailable", 409);
-  return result.data;
 }
 
 async function submitCreatorPayable(db, payableId, actorId) {
@@ -2415,12 +2200,10 @@ async function getCreatorWork(db, id) {
   const eventHistory = workEvents.map(event => ({ ...event, changed_by_name: event.changed_by ? eventActorNames.get(event.changed_by) || "Former team member" : null }));
   const creator = work.creator_profile_id ? await getCreatorProfile(db, work.creator_profile_id) : null;
   const creatorAccount = work.creator_account_id
-    ? checkDb(await db.from("creator_accounts").select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count, is_primary, updated_at")
+    ? checkDb(await db.from("creator_accounts").select("id, creator_profile_id, instagram_username, instagram_profile_url, followers_count, updated_at")
       .eq("id", work.creator_account_id).maybeSingle(), "creatorAccounts").data
     : null;
-  const legacySnapshots = await listLatestCreatorLegacySnapshots(db, [work.legacy_influencer_id], "listWorks");
-  const sourceSnapshot = legacySnapshots.get(work.legacy_influencer_id)
-    || (work.work_data && typeof work.work_data === "object" ? work.work_data : {});
+  const sourceSnapshot = work.work_data && typeof work.work_data === "object" ? work.work_data : {};
   const acceptedDealResult = checkDb(await db.from("creator_accepted_deals")
     .select("id, accepted_offer_id, accepted_total, creator_amount, ad_rights_amount, amount_status, allocation_status, transfer_reconciliation_status, source_kind, accepted_at, accepted_by, source_snapshot")
     .eq("creator_work_id", id).eq("is_current", true).maybeSingle(), "acceptedDeal");
@@ -2451,6 +2234,9 @@ async function getCreatorWork(db, id) {
     ? acceptedOffer?.round_number ?? null
     : Number.isInteger(Number(acceptedRoundSource)) ? Number(acceptedRoundSource) : null;
   const acceptedQuotationPrice = acceptedDeal?.accepted_total ?? null;
+  const approach = checkDb(await db.from("creator_work_approaches")
+    .select("status, saved_at, submitted_at")
+    .eq("creator_work_id", id).maybeSingle(), "creatorApproach").data;
   return {
     ...assignedWork,
     creator,
@@ -2460,6 +2246,8 @@ async function getCreatorWork(db, id) {
     work_data: sourceSnapshot,
     accepted_deal: acceptedDeal,
     work_status: creatorWorkStatus(assignedWork, sourceSnapshot),
+    approach_status: approach?.status || null,
+    approach_saved_at: approach?.submitted_at || approach?.saved_at || null,
     negotiation_details: {
       quotation_rounds: quotationRounds,
       accepted_quotation_number: acceptedQuotationNumber,
@@ -2498,213 +2286,63 @@ async function getCreatorWorkAudit(db, id) {
   };
 }
 
-async function getCreatorWorkHistory(db, id) {
-  creatorId(id);
-  const selectedResult = checkDb(await db.from("creator_works").select("*").eq("id", id).maybeSingle(), "listWorks");
-  if (!selectedResult.data) throw new CreatorError("Creator work not found", 404);
-  const selected = selectedResult.data;
-  const profileId = selected.creator_profile_id;
-  if (!profileId) return { creator: null, works: [selected], selected_work_id: selected.id };
-  const identityIds = await getCreatorIdentityProfileIds(db, profileId);
-
-  const canonicalProfileId = identityIds[0];
-  const [worksResult, profileResult, accountsResult] = await Promise.all([
-    db.from("creator_works").select("*").in("creator_profile_id", identityIds).order("created_at", { ascending: false }),
-    db.from("creator_profiles").select(CREATOR_PROFILE_COLUMNS).eq("id", canonicalProfileId).maybeSingle(),
-    listCreatorAccountsForProfiles(db, identityIds)
-  ]);
-  const works = checkDb(worksResult, "listWorks").data || [];
-  const profileRow = checkDb(profileResult, "listProfiles").data;
-  if (!profileRow) throw new CreatorError("Creator not found", 404);
-  const accounts = accountsResult.length ? accountsResult : [{
-    id: null, creator_profile_id: canonicalProfileId, instagram_username: profileRow.instagram_username,
-    instagram_profile_url: profileRow.instagram_profile_url, followers_count: profileRow.followers_count,
-    is_primary: true, legacy_projection: true
-  }];
-  const profile = { ...profileRow, instagram_accounts: accounts.map(account => account.creator_profile_id === canonicalProfileId
-    ? account : { ...account, is_primary: false, primary_for_merged_profile: account.is_primary }) };
-  const archiveEvents = profileRow.archived_at
-    ? checkDb(await db.from("creator_profile_events").select("id, event_kind, changed_by, occurred_at, snapshot, reason")
-      .eq("creator_profile_id", canonicalProfileId).order("occurred_at", { ascending: true }), "creatorProfileHistory").data || []
-    : [];
-
-  const workIds = works.map(work => work.id);
-  const [legacySnapshots, assignmentResult, approachResult, roundHistoryResult, offerHistoryResult, acceptedDealsResult] = workIds.length
-    ? await Promise.all([
-      listLatestCreatorLegacySnapshots(db, works.map(work => work.legacy_influencer_id), "listWorks"),
-      db.from("creator_work_assignment_history")
-        .select("id, creator_work_id, assigned_team_member_id, assigned_by, assigned_at, ended_at")
-        .in("creator_work_id", workIds).order("assigned_at", { ascending: true }),
-      db.from("creator_work_approaches")
-        .select("creator_work_id, status, creator_quote_content_amount, creator_quote_ad_rights_amount")
-        .in("creator_work_id", workIds),
-      db.from("creator_negotiation_round_history")
-        .select("id, creator_work_id, quotation_number, price, status, recorded_at, actor_id, event_type, decision, decision_note, offer_by")
-        .in("creator_work_id", workIds).order("recorded_at", { ascending: true }).order("id", { ascending: true }),
-      db.from("creator_offers")
-        .select("id, creator_work_id, round_number, offer_party, content_amount, ad_rights_amount, total_amount")
-        .in("creator_work_id", workIds).order("round_number", { ascending: true }),
-      db.from("creator_accepted_deals")
-        .select("id, creator_work_id, accepted_offer_id, accepted_total")
-        .in("creator_work_id", workIds).eq("is_current", true)
-    ])
-    : [new Map(), { data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: [] }];
-  checkDb(assignmentResult, "workAssignment");
-  checkDb(approachResult, "creatorApproach");
-  checkDb(roundHistoryResult, "workflowNegotiation");
-  checkDb(offerHistoryResult, "workflowNegotiation");
-  checkDb(acceptedDealsResult, "creatorAcceptedDeal");
-  const approachesByWork = new Map((approachResult.data || []).map(row => [row.creator_work_id, row]));
-  const offersByWork = new Map();
-  const offersById = new Map();
-  const acceptedDealsByWork = new Map((acceptedDealsResult.data || []).map(deal => [deal.creator_work_id, deal]));
-  for (const offer of offerHistoryResult.data || []) {
-    offersById.set(offer.id, offer);
-    if (!offersByWork.has(offer.creator_work_id)) offersByWork.set(offer.creator_work_id, []);
-    offersByWork.get(offer.creator_work_id).push(offer);
-  }
-  const roundHistoryByWork = new Map();
-  for (const row of roundHistoryResult.data || []) {
-    if (!roundHistoryByWork.has(row.creator_work_id)) roundHistoryByWork.set(row.creator_work_id, []);
-    roundHistoryByWork.get(row.creator_work_id).push(row);
-  }
-  const actorIds = [...new Set((roundHistoryResult.data || []).map(row => row.actor_id).filter(Boolean))];
-  const assignmentRows = assignmentResult.data || [];
-  const assignmentsByWork = new Map();
-  for (const row of assignmentRows) {
-    if (!assignmentsByWork.has(row.creator_work_id)) assignmentsByWork.set(row.creator_work_id, []);
-    assignmentsByWork.get(row.creator_work_id).push(row);
-  }
-
-  const employeeIds = [...new Set([
-    profile.assigned_team_member_id,
-    ...works.map(work => work.assigned_team_member_id),
-    ...assignmentRows.flatMap(row => [row.assigned_team_member_id, row.assigned_by]),
-    ...actorIds,
-    ...archiveEvents.map(row => row.changed_by)
-  ].filter(Boolean))];
-  const employeesResult = employeeIds.length
-    ? checkDb(await db.from("employee_users").select("id, employee_name").in("id", employeeIds), "assignee")
-    : { data: [] };
-  const employeeNames = new Map((employeesResult.data || []).map(employee => [employee.id, employee.employee_name]));
-  const actorNames = employeeNames;
-  profile.archive_history = archiveEvents.map(event => ({
-    ...event,
-    changed_by_name: event.changed_by ? employeeNames.get(event.changed_by) || "Former team member" : "Former team member"
-  }));
-  const assignmentHistory = rows => rows.map(row => ({
-    ...row,
-    assigned_team_member_name: row.assigned_team_member_id ? employeeNames.get(row.assigned_team_member_id) || "Former team member" : null,
-    assigned_by_name: row.assigned_by ? employeeNames.get(row.assigned_by) || "Former team member" : null
-  }));
-  const creator = {
-    ...profile,
-    assigned_team_member_name: profile.assigned_team_member_id
-      ? employeeNames.get(profile.assigned_team_member_id) || null
-      : null
-  };
-  const history = works.map(work => {
-    const legacy = legacySnapshots.get(work.legacy_influencer_id)
-      || (work.work_data && typeof work.work_data === "object" ? work.work_data : {});
-    const status = creatorWorkStatus(work, legacy);
-    const roundRows = roundHistoryByWork.get(work.id) || [];
-    const approach = approachesByWork.get(work.id) || null;
-    const workOffers = offersByWork.get(work.id) || [];
-    const openingCreatorOffer = workOffers.find(offer => offer.round_number === 1 && offer.offer_party === "CREATOR")
-      || workOffers.find(offer => offer.offer_party === "CREATOR") || null;
-    const acceptedDeal = acceptedDealsByWork.get(work.id) || null;
-    const acceptedOffer = offersById.get(work.accepted_offer_id || acceptedDeal?.accepted_offer_id) || null;
-    const approachQuoteRecorded = approach && (approach.creator_quote_content_amount != null || approach.creator_quote_ad_rights_amount != null);
-    const approachQuoteTotal = approachQuoteRecorded
-      ? formatMoneyString(
-        (moneyCents(String(approach.creator_quote_content_amount ?? "0"), "Approach content quote") || 0n)
-        + (moneyCents(String(approach.creator_quote_ad_rights_amount ?? "0"), "Approach AD Rights quote") || 0n)
-      )
-      : null;
-    const namedOffers = new Set(roundRows.filter(row => row.event_type === "saved" && row.offer_by)
-      .map(row => `${row.quotation_number}:${row.price}`));
-    return {
-      ...work,
-      work_status: status,
-      approach_status: approach?.status || null,
-      approach_creator_quote_total: approachQuoteTotal,
-      opening_creator_quote_total: approachQuoteTotal ?? openingCreatorOffer?.total_amount ?? null,
-      accepted_offer_total: acceptedOffer?.total_amount ?? acceptedDeal?.accepted_total ?? null,
-      assigned_team_member_name: work.assigned_team_member_id
-        ? employeeNames.get(work.assigned_team_member_id) || null
-        : null,
-      negotiation_decision: legacy?.negotiation_decision || null,
-      rejection_reason: legacy?.rejection_reason || work.rejection_reason || null,
-      rejected_at: legacy?.rejected_at || work.rejected_at || null,
-      rejection_source: legacy?.rejection_source || work.rejection_source || null,
-      assignment_history: assignmentHistory(assignmentsByWork.get(work.id) || []),
-      negotiation_details: {
-        quotation_rounds: roundRows.filter(row => !(row.event_type === "saved" && Number(row.quotation_number) !== 1 && !row.offer_by && !row.actor_id
-          && namedOffers.has(`${row.quotation_number}:${row.price}`))).map(row => ({
-          quotation_number: row.quotation_number,
-          price: row.price === null ? null : String(row.price),
-          status: row.status,
-          at: row.recorded_at,
-          actor_id: row.actor_id,
-          actor_name: row.offer_by || (row.actor_id ? actorNames.get(row.actor_id) || "Former team member" : null),
-          event_type: row.event_type,
-          decision: row.decision,
-          decision_note: row.decision_note
-        })),
-        accepted_quotation_number: legacy?.accepted_quotation_number ?? null,
-        accepted_quotation_price: legacy?.accepted_quotation_price ?? null
-      },
-      work_data: legacy || work.work_data || {}
-    };
-  });
-  return { selected_work_id: id, creator, works: history };
-}
-
 async function listCreatorProfileFollowups(db, profileId, query = {}) {
   creatorId(profileId);
   const { offset, limit } = pageOptions(query);
-  const historyResult = checkDb(await db.from("creator_legacy_followup_history")
-    .select("source_followup_id, source_version, source_event, creator_profile_id, creator_work_id, source_influencer_id, topic_discussed, quoted_price, discussion_notes, contacted_at, next_followup_at, legacy_status, founder_price, price_history, final_price, finalized_at, source_created_at, source_snapshot")
-    .eq("creator_profile_id", profileId)
-    .order("source_version", { ascending: false }), "listWorks");
-  const byId = new Map();
-  for (const history of historyResult.data || []) {
-    if (!history?.source_followup_id || history.source_event === "deleted" || byId.has(history.source_followup_id)) continue;
-    const row = {
-      ...(history.source_snapshot && typeof history.source_snapshot === "object" ? history.source_snapshot : {}),
-      id: history.source_followup_id,
-      creator_profile_id: profileId,
-      creator_work_id: history.creator_work_id,
-      influencer_id: history.source_influencer_id,
-      topic_discussed: history.topic_discussed,
-      quoted_price: history.quoted_price,
-      discussion_notes: history.discussion_notes,
-      contacted_at: history.contacted_at,
-      next_followup_at: history.next_followup_at,
-      status: history.legacy_status,
-      founder_price: history.founder_price,
-      price_history: history.price_history,
-      final_price: history.final_price,
-      finalized_at: history.finalized_at,
-      created_at: history.source_created_at
-    };
-    byId.set(row.id, row);
+  const worksResult = checkDb(await db.from("creator_works")
+    .select("id, work_number, title")
+    .eq("creator_profile_id", profileId), "listWorks");
+  const works = worksResult.data || [];
+  const workIds = works.map(work => work.id);
+  if (!workIds.length) return { data: [], total: 0, hasMore: false };
+  const followupsResult = checkDb(await db.from("creator_work_followups")
+    .select("*").in("creator_work_id", workIds).order("created_at", { ascending: false }), "listWorks");
+  const followups = followupsResult.data || [];
+  if (!followups.length) return { data: [], total: 0, hasMore: false };
+  const followupIds = followups.map(row => row.id);
+  const eventsResult = checkDb(await db.from("creator_work_followup_events")
+    .select("*").in("followup_id", followupIds).order("occurred_at", { ascending: true }).order("id", { ascending: true }), "listWorks");
+  const events = eventsResult.data || [];
+  const actorIds = [...new Set([
+    ...followups.flatMap(row => [row.created_by, row.completed_by, row.removed_by]),
+    ...events.map(row => row.actor_id)
+  ].filter(Boolean))];
+  const actorRows = actorIds.length
+    ? checkDb(await db.from("employee_users").select("id, employee_name").in("id", actorIds), "assignee").data || []
+    : [];
+  const actorNames = new Map(actorRows.map(row => [row.id, row.employee_name]));
+  const workById = new Map(works.map(work => [work.id, work]));
+  const eventsByFollowup = new Map();
+  for (const event of events) {
+    const rows = eventsByFollowup.get(event.followup_id) || [];
+    rows.push({ ...event, actor_name: actorNames.get(event.actor_id) || "Former team member" });
+    eventsByFollowup.set(event.followup_id, rows);
   }
-  const all = [...byId.values()].sort((left, right) => {
-    const created = String(right.created_at || "").localeCompare(String(left.created_at || ""));
-    return created || String(right.id || "").localeCompare(String(left.id || ""));
+  const all = followups.map(row => {
+    const work = workById.get(row.creator_work_id);
+    return {
+      ...row,
+      creator_profile_id: profileId,
+      influencer_id: profileId,
+      topic_discussed: work?.title || null,
+      quoted_price: null,
+      discussion_notes: row.remark || null,
+      contacted_at: row.created_at,
+      next_followup_at: row.next_due_date || null,
+      legacy_status: row.status,
+      founder_price: null,
+      price_history: [],
+      final_price: null,
+      finalized_at: row.completed_at || null,
+      created_by_name: actorNames.get(row.created_by) || "Former team member",
+      events: eventsByFollowup.get(row.id) || []
+    };
   });
-  const page = all.slice(offset, offset + limit).map(row => ({
-    ...row,
-    quoted_price: row.quoted_price == null ? null : String(row.quoted_price),
-    founder_price: row.founder_price == null ? null : String(row.founder_price),
-    final_price: row.final_price == null ? null : String(row.final_price)
-  }));
+  const page = all.slice(offset, offset + limit);
   return { data: page, total: all.length, hasMore: offset + page.length < all.length };
 }
 
 async function listCreators(db, query = {}) {
-  const { offset, limit } = pageOptions(query);
   const team = query.team === undefined || query.team === "" || query.team === "all"
     ? "all"
     : creatorTeam(query.team, true);
@@ -2720,40 +2358,24 @@ async function listCreators(db, query = {}) {
     profileIds = [...new Set([...workProfiles.map(row => row.creator_profile_id), ...directProfiles.map(row => row.id)].filter(Boolean))];
     if (!profileIds.length) return { data: [], total: 0, hasMore: false };
   }
-
-  const page = await listCreatorProfiles(db, {
-    ...query,
-    summary: "1",
-    _creatorProfileIds: profileIds
-  });
-  const profiles = page.data || [];
-  const workSummaries = profiles.flatMap(profile => profile.works || []);
-  const snapshotMap = await listLatestCreatorLegacySnapshots(
-    db, workSummaries.map(work => work.legacy_influencer_id), "list"
-  );
-  const projected = profiles.map(profile => {
+  const page = await listCreatorProfiles(db, { ...query, summary: "1", _creatorProfileIds: profileIds });
+  const projected = (page.data || []).map(profile => {
     const works = profile.works || [];
     const selectedWork = works.find(work => work.id === profile.latest_active_work?.id)
       || profile.latest_work || works[0] || null;
-    const legacy = selectedWork?.legacy_influencer_id
-      ? snapshotMap.get(selectedWork.legacy_influencer_id) || {}
-      : {};
     const status = selectedWork?.work_status || "not_started";
-    const normalizedQuotationStatus = status === "rejected" ? "declined"
-      : selectedWork?.accepted_offer_id ? "accepted"
-        : selectedWork?.founder_decision === "approved" || selectedWork?.negotiation_started ? "negotiating"
-          : legacy.quotation_status || null;
     return {
-      ...legacy,
       ...profile,
-      id: selectedWork?.legacy_influencer_id || profile.id,
+      id: profile.id,
       creator_profile_id: profile.id,
       creator_work_id: selectedWork?.id || null,
       approach_creator_work_id: selectedWork?.id || null,
       creator_team: selectedWork?.creator_team || profile.creator_team,
       assigned_team_member_id: selectedWork?.assigned_team_member_id || profile.assigned_team_member_id,
       work_status: status,
-      quotation_status: normalizedQuotationStatus,
+      quotation_status: status === "rejected" ? "declined"
+        : selectedWork?.accepted_offer_id ? "accepted"
+          : selectedWork?.founder_decision === "pending" || selectedWork?.negotiation_started ? "negotiating" : null,
       negotiation_completed: Boolean(selectedWork?.accepted_offer_id),
       payment_complete: selectedWork?.creator_settlement_status === "fully_paid",
       payment_history_complete: works.some(work => work.creator_settlement_status === "fully_paid"),
@@ -2765,44 +2387,24 @@ async function listCreators(db, query = {}) {
     };
   });
   const named = await addCreatorAssigneeNames(db, projected);
-  return {
-    ...page,
-    data: await addCreatorApproachWorkIds(db, named)
-  };
+  return { ...page, data: await addCreatorApproachWorkIds(db, named) };
 }
 
 async function addCreatorApproachWorkIds(db, creators) {
-  const legacyIds = [...new Set(creators.map(creator => creator.id).filter(Boolean))];
-  if (!legacyIds.length) return creators;
-  const worksResult = checkDb(await db.from("creator_works").select("id, creator_profile_id, legacy_influencer_id")
-    .in("legacy_influencer_id", legacyIds), "list");
-  const workIdByLegacyId = new Map((worksResult.data || [])
-    .filter(work => work.id && work.legacy_influencer_id)
-    .map(work => [work.legacy_influencer_id, work.id]));
-  const profileIdByLegacyId = new Map((worksResult.data || [])
-    .filter(work => work.creator_profile_id && work.legacy_influencer_id)
-    .map(work => [work.legacy_influencer_id, work.creator_profile_id]));
-  const profileIds = [...new Set(profileIdByLegacyId.values())];
-  const profilesResult = profileIds.length
-    ? checkDb(await db.from("creator_profiles").select("id, relationship_status").in("id", profileIds), "list")
-    : { data: [] };
-  const relationshipStatusByProfileId = new Map((profilesResult.data || []).map(profile => [profile.id, profile.relationship_status]));
-  const workIds = [...new Set([...workIdByLegacyId.values()])];
-  const approachesResult = workIds.length
-    ? checkDb(await db.from("creator_work_approaches").select("creator_work_id, status, saved_at, submitted_at")
-      .in("creator_work_id", workIds), "list")
-    : { data: [] };
-  const approachesByWorkId = new Map((approachesResult.data || []).map(approach => [approach.creator_work_id, approach]));
+  const workIds = [...new Set(creators.map(creator => creator.creator_work_id
+    || creator.latest_active_work?.id || creator.latest_work?.id).filter(Boolean))];
+  if (!workIds.length) return creators;
+  const approachesResult = checkDb(await db.from("creator_work_approaches")
+    .select("creator_work_id, status, saved_at, submitted_at").in("creator_work_id", workIds), "list");
+  const approachesByWorkId = new Map((approachesResult.data || []).map(row => [row.creator_work_id, row]));
   return creators.map(creator => {
-    const approachWorkId = workIdByLegacyId.get(creator.id) || null;
-    const approach = approachWorkId ? approachesByWorkId.get(approachWorkId) : null;
+    const workId = creator.creator_work_id || creator.latest_active_work?.id || creator.latest_work?.id || null;
+    const approach = workId ? approachesByWorkId.get(workId) : null;
     return {
       ...creator,
-      creator_profile_id: profileIdByLegacyId.get(creator.id) || null,
-      ...(relationshipStatusByProfileId.has(profileIdByLegacyId.get(creator.id))
-        ? { relationship_status: relationshipStatusByProfileId.get(profileIdByLegacyId.get(creator.id)) }
-        : {}),
-      approach_creator_work_id: approachWorkId,
+      creator_profile_id: creator.creator_profile_id || creator.id,
+      creator_work_id: workId,
+      approach_creator_work_id: workId,
       ...(approach ? {
         approach_completed: approach.status === "submitted",
         approach_saved_at: approach.submitted_at || approach.saved_at || null
@@ -2830,13 +2432,13 @@ async function addCreatorAssigneeNames(db, creators) {
   const employeeIds = [...new Set(creators.flatMap(creator => [
     creator.assigned_team_member_id, creator.found_by_employee_id, creator.recorded_by_employee_id
   ]).filter(Boolean))];
-  if (!employeeIds.length) return creators;
-  const result = checkDb(await db.from("employee_users")
-    .select("id, employee_name")
-    .in("id", employeeIds), "list");
+  const result = employeeIds.length
+    ? checkDb(await db.from("employee_users").select("id, employee_name").in("id", employeeIds), "list")
+    : { data: [] };
   const names = new Map((result.data || []).map(employee => [employee.id, employee.employee_name]));
   return creators.map(creator => ({
     ...creator,
+    location: creatorLocation(creator.location),
     assigned_team_member_name: creator.assigned_team_member_id
       ? names.get(creator.assigned_team_member_id) || null
       : null,
@@ -2845,387 +2447,219 @@ async function addCreatorAssigneeNames(db, creators) {
   }));
 }
 
-async function addCreatorPaymentHistory(db, creators) {
-  const usernames = [...new Set(creators
-    .map(creator => String(creator.instagram_username || "").trim().replace(/^@/, "").toLowerCase())
-    .filter(Boolean))];
-  if (!usernames.length) return creators;
-  const result = checkDb(await db.from("creator_legacy_latest_source_snapshot")
-    .select("source_id, event_kind, source_row")
-    .eq("source_table", "influencers")
-    .in("source_row->>instagram_username", usernames), "list");
-  const records = (result.data || [])
-    .filter(snapshot => snapshot?.event_kind !== "deleted" && snapshot?.source_row)
-    .map(snapshot => ({
-      id: snapshot.source_id,
-      instagram_username: snapshot.source_row.instagram_username,
-      payment_done_at: snapshot.source_row.payment_done_at
-    }));
-  const paidUsernames = new Set(records
-    .filter(record => record.payment_done_at)
-    .map(record => String(record.instagram_username || "").trim().replace(/^@/, "").toLowerCase())
-    .filter(Boolean));
-  const paidIds = new Set(records
-    .filter(record => record.id && record.payment_done_at)
-    .map(record => String(record.id)));
-  return creators.map(creator => ({
-    ...creator,
-    payment_history_complete: paidUsernames.has(String(creator.instagram_username || "").trim().replace(/^@/, "").toLowerCase()),
-    payment_complete: paidIds.has(String(creator.id))
-  }));
-}
+
 
 async function getCreator(db, id) {
-  const creatorIdValue = creatorId(id);
-  const result = checkDb(await db.from("creator_legacy_latest_source_snapshot")
-    .select("source_id, event_kind, source_row")
-    .eq("source_table", "influencers")
-    .eq("source_id", creatorIdValue)
-    .maybeSingle(), "list");
-  if (!result.data || result.data.event_kind === "deleted" || !result.data.source_row) {
-    throw new CreatorError("Creator not found", 404);
-  }
-  const creator = { ...result.data.source_row, id: result.data.source_id };
-  return (await addCreatorAssigneeNames(db, [creator]))[0];
+  const profile = await getCreatorProfile(db, creatorId(id));
+  const works = await listCreatorWorks(db, profile.id);
+  const selected = works.find(work => !creatorWorkIsClosed(work)) || works[0] || null;
+  if (!selected) return { ...profile, id: profile.id, creator_profile_id: profile.id, creator_work_id: null, approach_creator_work_id: null };
+  const work = await getCreatorWork(db, selected.id);
+  return {
+    ...profile,
+    ...work,
+    id: profile.id,
+    creator_profile_id: profile.id,
+    creator_work_id: work.id,
+    approach_creator_work_id: work.id,
+    creator_work: work,
+    work_data: work.work_data || {}
+  };
 }
 
 async function findCreatorByInstagramUsername(db, username) {
   const normalized = normalizeInstagramUsername(username);
-  const result = checkDb(await db.from("creator_legacy_latest_source_snapshot")
-    .select("source_id, event_kind, source_row")
-    .eq("source_table", "influencers")
-    .eq("source_row->>instagram_username", normalized), "lookup");
-  let latest = null;
-  let latestCreatedAt = null;
-  for (const snapshot of result.data || []) {
-    if (snapshot?.event_kind === "deleted" || !snapshot?.source_row || snapshot.source_row.instagram_username !== normalized) continue;
-    const createdAt = timestampEpochMicros(snapshot.source_row.created_at);
-    if (createdAt === null) throw new CreatorError("Creator snapshot has an invalid creation timestamp", 500);
-    if (latestCreatedAt === null || createdAt > latestCreatedAt) {
-      latest = { ...snapshot.source_row, id: snapshot.source_id };
-      latestCreatedAt = createdAt;
-    }
+  const profileResult = checkDb(await db.from("creator_profiles")
+    .select("id, merged_into_creator_profile_id")
+    .eq("instagram_username", normalized).maybeSingle(), "listProfiles");
+  let profileId = profileResult.data?.merged_into_creator_profile_id || profileResult.data?.id || null;
+  if (!profileId) {
+    const accountResult = checkDb(await db.from("creator_accounts")
+      .select("creator_profile_id").eq("instagram_username", normalized).maybeSingle(), "creatorAccounts");
+    profileId = accountResult.data?.creator_profile_id || null;
   }
-  if (!latest) return null;
-  return (await addCreatorAssigneeNames(db, [latest]))[0];
-}
-
-function creatorHistoryVideoCount(firstQuote) {
-  return Array.isArray(firstQuote?.videos) ? firstQuote.videos.length : 0;
-}
-
-function creatorHistoryVideoAmount(firstQuote) {
-  if (!Array.isArray(firstQuote?.videos) || !firstQuote.videos.length) return null;
-  let hasAmount = false;
-  const total = firstQuote.videos.reduce((sum, video) => {
-    const amount = Number(video?.video_cost);
-    if (!Number.isFinite(amount) || amount < 0) return sum;
-    hasAmount = true;
-    return sum + amount;
-  }, 0);
-  return hasAmount ? total : null;
-}
-
-function creatorHistoryCreatorAmount(record) {
-  const itemizedVideoAmount = creatorHistoryVideoAmount(record.first_quote);
-  if (itemizedVideoAmount !== null) return itemizedVideoAmount;
-  // video_total is the legacy content allocation. Only fall back to quotation
-  // fields when there is no separately recorded AD Rights amount.
-  const videoTotal = Number(record.video_total);
-  if (record.video_total !== null && record.video_total !== undefined && String(record.video_total).trim() !== "" && Number.isFinite(videoTotal) && videoTotal >= 0) return videoTotal;
-  if (Number(record.ad_rights_total || 0) > 0) return 0;
-  for (const value of [record.accepted_quotation_price, record.negotiated_rate, record.quotation]) {
-    if (value === null || value === undefined || String(value).trim() === "") continue;
-    const amount = Number(value);
-    if (Number.isFinite(amount) && amount >= 0) return amount;
-  }
-  return 0;
-}
-
-function creatorHistoryExecutionProductCost(execution) {
-  let totalCents = 0n;
-  if (Array.isArray(execution?.products)) {
-    for (const product of execution.products) {
-      const quantity = Number(product?.quantity);
-      if (!Number.isInteger(quantity) || quantity <= 0) continue;
-      const unitPrice = moneyCents(String(product?.unit_price ?? ""), "Product unit price");
-      if (unitPrice !== null) totalCents += unitPrice * BigInt(quantity);
-    }
-  }
-  return fixedMoneyFromCents(totalCents);
-}
-
-function creatorHistoryPaidAdRightsAmount(record) {
-  const raw = record.payment_ad_rights;
-  if (raw == null || String(raw).trim() === "") return 0n;
-  if (typeof raw !== "string") return null;
-  const rows = raw.split(";");
-  let total = 0n;
-  for (const row of rows) {
-    const match = row.trim().match(/^([0-9]+(?:\.[0-9]{1,2})?)\*([1-9][0-9]*)=([0-9]+(?:\.[0-9]{1,2})?)$/);
-    if (!match) return null;
-    const rate = moneyCents(match[1], "AD Rights rate");
-    const months = BigInt(match[2]);
-    const statedTotal = moneyCents(match[3], "AD Rights total");
-    if (statedTotal !== rate * months) return null;
-    total += statedTotal;
-  }
-  return total;
-}
-
-function creatorHistoryInvoicedAdRightsAmount(record) {
-  if (!Array.isArray(record.payment_ad_rights_invoices)) return 0n;
-  return record.payment_ad_rights_invoices.reduce((total, invoice) => {
-    if (!invoice || typeof invoice !== "object" || !String(invoice.invoice_path || "").trim()) return total;
-    const rateText = String(invoice.rate ?? "");
-    const monthsText = String(invoice.months ?? "");
-    if (!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(rateText) || !/^[1-9][0-9]*$/.test(monthsText)) return total;
-    const rate = moneyCents(rateText, "AD Rights rate");
-    const months = BigInt(monthsText);
-    return total + rate * months;
-  }, 0n);
+  if (!profileId) throw new CreatorError("Creator not found", 404);
+  return getCreator(db, profileId);
 }
 
 async function getCreatorHistory(db, username) {
-  const normalized = typeof username === "string" ? username.trim().replace(/^@/, "").toLowerCase() : "";
-  if (!/^[a-z0-9._]{1,30}$/.test(normalized)) throw new CreatorError("Invalid Instagram username");
-  const legacyHistoryFields = [
-    "name", "instagram_profile_url", "instagram_username", "previously_worked", "created_at",
-    "quotation_status", "approach_completed", "negotiation_completed", "execution_saved_at",
-    "payment_invoice_path", "payment_done_at", "payment_ad_rights", "payment_ad_rights_invoices", "first_quote", "video_total", "ad_rights_total",
-    "quotation", "negotiated_rate", "accepted_quotation_price", "execution_date",
-    "execution_product_cost", "execution_delivery_cost"
-  ];
-  const directSnapshots = checkDb(await db.from("creator_legacy_latest_source_snapshot")
-    .select("source_id, event_kind, source_row")
-    .eq("source_table", "influencers")
-    .eq("source_row->>instagram_username", normalized), "history").data || [];
-  const profileRows = checkDb(await db.from("creator_profiles")
-    .select("id, name, instagram_username, relationship_status, merged_into_creator_profile_id")
-    .eq("instagram_username", normalized), "history").data || [];
-  const accountRows = checkDb(await db.from("creator_accounts")
-    .select("id, creator_profile_id, instagram_username, instagram_profile_url").eq("instagram_username", normalized), "history").data || [];
-  let profileIds = [...new Set([
-    ...profileRows.map(row => row.id),
-    ...accountRows.map(row => row.creator_profile_id)
-  ].filter(Boolean))];
-  if (profileIds.length) {
-    const referencedProfiles = checkDb(await db.from("creator_profiles").select("id, merged_into_creator_profile_id")
-      .in("id", profileIds), "history").data || [];
-    profileIds = [...new Set([...profileIds, ...referencedProfiles.map(row => row.merged_into_creator_profile_id).filter(Boolean)])];
-    const aliasRows = checkDb(await db.from("creator_profiles").select("id")
-      .in("merged_into_creator_profile_id", profileIds), "history").data || [];
-    profileIds = [...new Set([...profileIds, ...aliasRows.map(row => row.id)])];
-  }
-  const workRows = profileIds.length
-    ? checkDb(await db.from("creator_works").select("id, creator_profile_id, creator_account_id, creator_team, work_number, title, work_status, creator_settlement_status, accepted_offer_id, accepted_deal_id, legacy_influencer_id, created_at, updated_at")
-      .in("creator_profile_id", [...new Set(profileIds)]), "history").data || []
-    : [];
-  const legacyIds = [...new Set(workRows.map(work => work.legacy_influencer_id).filter(Boolean))];
-  const linkedSnapshots = legacyIds.length
-    ? checkDb(await db.from("creator_legacy_latest_source_snapshot")
-      .select("source_id, event_kind, source_row")
-      .eq("source_table", "influencers")
-      .in("source_id", legacyIds), "history").data || []
-    : [];
-  const recordMap = new Map();
-  for (const snapshot of [...directSnapshots, ...linkedSnapshots]) {
-    if (!snapshot?.source_id || snapshot.event_kind === "deleted" || !snapshot.source_row) continue;
-    const record = { id: snapshot.source_id };
-    for (const field of legacyHistoryFields) record[field] = snapshot.source_row[field] ?? null;
-    recordMap.set(String(record.id), record);
-  }
-  const worksByLegacyId = new Map(workRows.filter(work => work.legacy_influencer_id).map(work => [String(work.legacy_influencer_id), work]));
-  const worksById = new Map(workRows.map(work => [String(work.id), work]));
-  const workIds = [...new Set(workRows.map(work => work.id))];
-  const nativeWorks = workRows.filter(work => !work.legacy_influencer_id);
-  const nativeWorkIds = nativeWorks.map(work => work.id);
-  const [nativeDealResult, executionResult, contentUnitResult, assignedAccountResult, profileDetailsResult] = await Promise.all([
-    nativeWorkIds.length
-      ? db.from("creator_accepted_deals").select("id, creator_work_id, accepted_total, creator_amount, ad_rights_amount, amount_status, allocation_status, historical_only, is_current")
-        .in("creator_work_id", nativeWorkIds).eq("is_current", true)
-      : Promise.resolve({ data: [] }),
-    workIds.length
-      ? db.from("creator_work_executions").select("creator_work_id, execution_date, products, no_product")
-        .in("creator_work_id", workIds)
-      : Promise.resolve({ data: [] }),
-    nativeWorkIds.length
-      ? db.from("creator_work_content_units").select("id, creator_work_id, ordinal")
-        .in("creator_work_id", nativeWorkIds)
-      : Promise.resolve({ data: [] }),
-    nativeWorkIds.length
-      ? db.from("creator_accounts").select("id, creator_profile_id, instagram_username, instagram_profile_url")
-        .in("id", nativeWorks.map(work => work.creator_account_id).filter(Boolean))
-      : Promise.resolve({ data: [] }),
-    nativeWorkIds.length
-      ? db.from("creator_profiles").select("id, name, instagram_username, relationship_status, merged_into_creator_profile_id")
-        .in("id", [...new Set(nativeWorks.map(work => work.creator_profile_id))])
-      : Promise.resolve({ data: [] })
+  const creator = await findCreatorByInstagramUsername(db, username);
+  const profileId = creator.creator_profile_id || creator.id;
+  const profilesResult = checkDb(await db.from("creator_profiles").select("id, name, instagram_username, instagram_profile_url, relationship_status")
+    .eq("id", profileId).maybeSingle(), "history");
+  const profile = profilesResult.data;
+  if (!profile) throw new CreatorError("Creator not found", 404);
+  const works = await listCreatorWorks(db, profileId);
+  const workIds = works.map(work => work.id);
+  if (!workIds.length) return { instagram_username: profile.instagram_username, total_records: 0, paid_records: 0,
+    total_invoiced_creator_amount: "0.00", total_paid_creator_amount: "0.00", total_invoiced_ad_rights_amount: "0.00",
+    total_paid_ad_rights_amount: "0.00", total_product_cost: "0.00", total_delivery_cost: "0.00", total_paid_amount: "0.00", records: [] };
+  const [offersResult, dealsResult, executionsResult, rightsResult, payablesResult] = await Promise.all([
+    db.from("creator_offers").select("id, creator_work_id, round_number, offer_party, total_amount, legacy_reported_total, created_at")
+      .in("creator_work_id", workIds).order("round_number", { ascending: true }).order("created_at", { ascending: true }),
+    db.from("creator_accepted_deals").select("id, creator_work_id, accepted_offer_id, accepted_total, creator_amount, ad_rights_amount, is_current")
+      .in("creator_work_id", workIds).eq("is_current", true),
+    db.from("creator_work_executions").select("creator_work_id, execution_date, products, execution_link, updated_at")
+      .in("creator_work_id", workIds),
+    db.from("creator_rights_purchases").select("id, creator_work_id, purchase_kind, monthly_rate, whole_months, total_amount, status")
+      .in("creator_work_id", workIds),
+    db.from("creator_payables").select("id, creator_work_id, amount, creator_amount, ad_rights_amount, rights_purchase_id, status")
+      .in("creator_work_id", workIds)
   ]);
-  const nativeDeals = new Map((checkDb(nativeDealResult, "history").data || []).map(deal => [String(deal.creator_work_id), deal]));
-  const nativeExecutions = new Map((checkDb(executionResult, "history").data || []).map(row => [String(row.creator_work_id), row]));
-  const nativeContentCounts = new Map();
-  for (const unit of checkDb(contentUnitResult, "history").data || []) {
-    const key = String(unit.creator_work_id);
-    nativeContentCounts.set(key, (nativeContentCounts.get(key) || 0) + 1);
+  const offers = checkDb(offersResult, "history").data || [];
+  const deals = checkDb(dealsResult, "history").data || [];
+  const executions = checkDb(executionsResult, "history").data || [];
+  const rights = checkDb(rightsResult, "history").data || [];
+  const payables = checkDb(payablesResult, "history").data || [];
+  const offersByWork = new Map();
+  for (const offer of offers) {
+    const rows = offersByWork.get(offer.creator_work_id) || [];
+    rows.push(offer);
+    offersByWork.set(offer.creator_work_id, rows);
   }
-  const nativeAccounts = new Map((checkDb(assignedAccountResult, "history").data || []).map(row => [String(row.id), row]));
-  const nativeProfiles = new Map((checkDb(profileDetailsResult, "history").data || []).map(row => [String(row.id), row]));
-  const payableRows = workIds.length
-    ? checkDb(await db.from("creator_payables").select("id, creator_work_id, creator_amount, ad_rights_amount, status")
-      .in("creator_work_id", workIds), "history").data || []
-    : [];
-  const payableIds = [...new Set(payableRows.map(payable => payable.id).filter(Boolean))];
-  const activeInvoicePayables = payableIds.length
-    ? checkDb(await db.from("creator_payable_invoice_files").select("payable_id")
-      .in("payable_id", payableIds).is("deleted_at", null), "history").data || []
-    : [];
-  const hasActiveInvoice = new Set(activeInvoicePayables.map(file => String(file.payable_id)));
+  const dealByWork = new Map(deals.map(deal => [deal.creator_work_id, deal]));
+  const executionByWork = new Map(executions.map(execution => [execution.creator_work_id, execution]));
+  const rightsByWork = new Map();
+  for (const purchase of rights) {
+    const rows = rightsByWork.get(purchase.creator_work_id) || [];
+    rows.push(purchase);
+    rightsByWork.set(purchase.creator_work_id, rows);
+  }
   const payablesByWork = new Map();
-  for (const payable of payableRows) {
-    if (!payablesByWork.has(String(payable.creator_work_id))) payablesByWork.set(String(payable.creator_work_id), []);
-    payablesByWork.get(String(payable.creator_work_id)).push(payable);
+  for (const payable of payables) {
+    const rows = payablesByWork.get(payable.creator_work_id) || [];
+    rows.push(payable);
+    payablesByWork.set(payable.creator_work_id, rows);
   }
-  const nativeRecords = nativeWorks.map(work => {
-    const key = String(work.id);
-    const profile = nativeProfiles.get(String(work.creator_profile_id)) || {};
-    const account = nativeAccounts.get(String(work.creator_account_id)) || {};
-    const deal = nativeDeals.get(key) || {};
-    const execution = nativeExecutions.get(key) || {};
-    const productCost = creatorHistoryExecutionProductCost(execution);
-    const dealIsUsable = deal.amount_status === "known" && deal.historical_only !== true;
-    const allocationIsUsable = dealIsUsable && deal.allocation_status === "itemized";
-    const acceptedTotal = dealIsUsable ? deal.accepted_total : null;
-    const creatorAmount = allocationIsUsable ? deal.creator_amount : null;
-    const adRightsAmount = allocationIsUsable ? deal.ad_rights_amount : null;
+  const toMoney = value => {
+    if (value === null || value === undefined || value === "") return null;
+    try { return fixedMoneyFromCents(moneyCents(String(value), "Amount") || 0n); } catch { return null; }
+  };
+  const records = works.map(work => {
+    const data = work.work_data && typeof work.work_data === "object" ? work.work_data : {};
+    const workOffers = offersByWork.get(work.id) || [];
+    const creatorOffers = workOffers.filter(offer => offer.offer_party === "CREATOR");
+    const firstOffer = creatorOffers[0] || null;
+    const deal = dealByWork.get(work.id) || null;
+    const acceptedOffer = workOffers.find(offer => offer.id === (deal?.accepted_offer_id || work.accepted_offer_id)) || null;
+    const execution = executionByWork.get(work.id) || null;
+    const workRights = rightsByWork.get(work.id) || [];
+    const workPayables = payablesByWork.get(work.id) || [];
+    const recordedPaidAmount = toMoney(data.total_paid_amount);
+    const historicalPaidAmount = historicalPaidWorkAmount(work, data);
+    const paidWorkPayables = workPayables.filter(row => row.status === "paid" && !row.rights_purchase_id);
+    const paidRightsPayables = workPayables.filter(row => row.status === "paid" && row.rights_purchase_id);
+    const paidCreatorAmount = recordedPaidAmount ?? (paidWorkPayables.length
+      ? fixedMoneyFromCents(paidWorkPayables.reduce((sum, row) => sum + (moneyCents(String(row.creator_amount ?? row.amount ?? "0"), "Paid amount") || 0n), 0n))
+      : historicalPaidAmount);
+    const paidRightsAmount = paidRightsPayables.length
+      ? fixedMoneyFromCents(paidRightsPayables.reduce((sum, row) => sum + (moneyCents(String(row.amount ?? row.ad_rights_amount ?? "0"), "Paid AD Rights") || 0n), 0n))
+      : "0.00";
+    const paidTotal = paidCreatorAmount === null ? null : fixedMoneyFromCents(
+      (moneyCents(String(paidCreatorAmount), "Paid amount") || 0n) + (moneyCents(paidRightsAmount, "Paid AD Rights") || 0n));
+    const quotedRights = workRights.filter(row => row.status !== "rejected" && row.status !== "cancelled")
+      .reduce((sum, row) => sum + (moneyCents(String(row.total_amount ?? "0"), "AD Rights amount") || 0n), 0n);
     return {
-      id: key,
+      id: work.id,
+      creator_profile_id: profileId,
       creator_work_id: work.id,
-      source_kind: "normalized",
-      name: profile.name || "Creator",
-      instagram_username: account.instagram_username || profile.instagram_username || normalized,
-      instagram_profile_url: account.instagram_profile_url || null,
-      creator_team: work.creator_team || null,
-      title: work.title || null,
-      quotation_status: acceptedTotal == null ? "Not recorded" : "accepted",
-      previously_worked: profile.relationship_status === "previously_worked",
-      created_at: work.created_at || null,
-      updated_at: work.updated_at || null,
-      execution_date: execution.execution_date || null,
-      first_quote: null,
-      quotation: acceptedTotal,
-      accepted_quotation_price: acceptedTotal,
-      negotiated_rate: acceptedTotal,
-      video_total: creatorAmount,
-      ad_rights_total: adRightsAmount,
-      execution_product_cost: productCost,
-      // Normalized execution has no delivery-cost field; preserve unknown as null.
-      execution_delivery_cost: null,
-      _native_video_count: nativeContentCounts.get(key) || 0,
-      _native_settlement_status: work.creator_settlement_status || null
+      name: profile.name,
+      instagram_username: profile.instagram_username,
+      instagram_profile_url: profile.instagram_profile_url,
+      previously_worked: profile.relationship_status === "previously_worked" || profile.relationship_status === "currently_working",
+      created_at: data.work_date || work.created_at,
+      work_date: data.work_date || null,
+      title: work.title,
+      campaign_status: creatorWorkStatus(work),
+      work_status: creatorWorkStatus(work),
+      quotation_status: work.work_status === "rejected" ? "declined" : acceptedOffer ? "accepted" : null,
+      approach_completed: Boolean(work.work_status && work.work_status !== "not_started"),
+      negotiation_completed: Boolean(acceptedOffer || deal),
+      execution_saved_at: execution?.updated_at || data.execution_date || null,
+      payment_done_at: data.paid_date || (work.creator_settlement_status === "fully_paid" ? work.updated_at : null),
+      payment_invoice_path: null,
+      first_quote: toMoney(data.creator_quoted_amount ?? firstOffer?.total_amount ?? firstOffer?.legacy_reported_total),
+      creator_quoted_amount: toMoney(data.creator_quoted_amount ?? firstOffer?.total_amount ?? firstOffer?.legacy_reported_total),
+      quotation: toMoney(data.creator_quoted_amount ?? firstOffer?.total_amount ?? firstOffer?.legacy_reported_total),
+      negotiated_rate: toMoney(data.final_amount ?? acceptedOffer?.total_amount ?? deal?.accepted_total),
+      accepted_quotation_price: toMoney(data.final_amount ?? acceptedOffer?.total_amount ?? deal?.accepted_total),
+      video_total: toMoney(data.video_total),
+      videos: data.videos ?? null,
+      photos: data.photos ?? null,
+      stories: data.stories ?? null,
+      execution_date: execution?.execution_date || data.execution_date || null,
+      execution_product_cost: toMoney(execution?.product_cost ?? data.product_cost),
+      execution_delivery_cost: toMoney(execution?.delivery_cost ?? data.delivery_cost),
+      total_paid_amount: recordedPaidAmount,
+      paid: work.creator_settlement_status === "fully_paid" || work.work_status === "payment_complete",
+      paid_creator_amount: paidCreatorAmount,
+      paid_ad_rights_amount: paidRightsAmount,
+      paid_creator_spend: paidTotal,
+      paid_total_amount: paidTotal,
+      quoted_ad_rights_amount: fixedMoneyFromCents(quotedRights),
+      invoiced_creator_amount: "0.00",
+      invoiced_ad_rights_amount: "0.00",
+      invoiced_creator_spend: "0.00",
+      products: execution?.products ?? data.products ?? null,
+      execution_links: data.execution_links || (execution?.execution_link ? [execution.execution_link] : [])
     };
   });
-  const recordsSource = [
-    ...[...recordMap.values()].map(record => {
-      const creatorWorkId = worksByLegacyId.get(String(record.id))?.id || null;
-      const execution = creatorWorkId ? nativeExecutions.get(String(creatorWorkId)) : null;
-      return {
-        ...record,
-        source_kind: "legacy_snapshot",
-        creator_work_id: creatorWorkId,
-        ...(execution ? {
-          execution_product_cost: creatorHistoryExecutionProductCost(execution),
-          execution_delivery_cost: null
-        } : {})
-      };
-    }),
-    ...nativeRecords
-  ].sort((left, right) => {
-    const leftCreatedAt = String(left.created_at || "");
-    const rightCreatedAt = String(right.created_at || "");
-    const leftTimestamp = Date.parse(leftCreatedAt);
-    const rightTimestamp = Date.parse(rightCreatedAt);
-    const leftHasTimestamp = Number.isFinite(leftTimestamp);
-    const rightHasTimestamp = Number.isFinite(rightTimestamp);
-    if (leftHasTimestamp && rightHasTimestamp && leftTimestamp !== rightTimestamp) return rightTimestamp - leftTimestamp;
-    if (leftHasTimestamp !== rightHasTimestamp) return leftHasTimestamp ? -1 : 1;
-    const byText = rightCreatedAt.localeCompare(leftCreatedAt);
-    return byText || String(right.id || "").localeCompare(String(left.id || ""));
-  });
-  const records = recordsSource.map(record => {
-    const work = record.source_kind === "normalized"
-      ? worksById.get(String(record.creator_work_id))
-      : worksByLegacyId.get(String(record.id));
-    const workPayables = work ? payablesByWork.get(String(work.id)) || [] : [];
-    const hasLedgerPayables = workPayables.length > 0;
-    const invoicedCreatorAmount = hasLedgerPayables
-      ? workPayables.filter(payable => ["pending", "approved", "paid"].includes(payable.status) && hasActiveInvoice.has(String(payable.id)))
-        .reduce((sum, payable) => sum + (moneyCents(String(payable.creator_amount ?? "0"), "Creator amount") || 0n), 0n)
-      : (record.payment_invoice_path ? (moneyCents(String(creatorHistoryCreatorAmount(record)), "Creator amount") || 0n) : 0n);
-    const paid = hasLedgerPayables
-      ? work.creator_settlement_status === "fully_paid"
-      : Boolean(record.payment_done_at);
-    const paidVideoCount = paid
-      ? (record.source_kind === "normalized" ? record._native_video_count : creatorHistoryVideoCount(record.first_quote))
-      : 0;
-    const quotedVideoAmount = creatorHistoryVideoAmount(record.first_quote);
-    const paidCreatorAmount = hasLedgerPayables
-      ? workPayables.filter(payable => payable.status === "paid")
-        .reduce((sum, payable) => sum + (moneyCents(String(payable.creator_amount ?? "0"), "Creator amount") || 0n), 0n)
-      : (record.payment_done_at ? (moneyCents(String(creatorHistoryCreatorAmount(record)), "Creator amount") || 0n) : 0n);
-    const paidVideoAmount = record.source_kind === "normalized"
-      ? fixedMoneyFromCents(paidCreatorAmount)
-      : (paid ? (quotedVideoAmount ?? (record.video_total == null ? 0 : Number(record.video_total))).toFixed(2) : "0.00");
-    const invoicedAdRightsAmount = hasLedgerPayables
-      ? workPayables.filter(payable => ["pending", "approved", "paid"].includes(payable.status) && hasActiveInvoice.has(String(payable.id)))
-        .reduce((sum, payable) => sum + (moneyCents(String(payable.ad_rights_amount ?? "0"), "AD Rights amount") || 0n), 0n)
-      : creatorHistoryInvoicedAdRightsAmount(record);
-    const legacyPaidAdRights = record.payment_done_at ? creatorHistoryPaidAdRightsAmount(record) : 0n;
-    const paidAdRightsAmount = hasLedgerPayables
-      ? workPayables.filter(payable => payable.status === "paid")
-        .reduce((sum, payable) => sum + (moneyCents(String(payable.ad_rights_amount ?? "0"), "AD Rights amount") || 0n), 0n)
-      : (legacyPaidAdRights ?? 0n);
-    const invoicedCreatorSpend = invoicedCreatorAmount + invoicedAdRightsAmount;
-    const paidCreatorSpend = paidCreatorAmount + paidAdRightsAmount;
-    return {
-      ...record,
-      paid,
-      paid_video_count: paidVideoCount,
-      paid_video_amount: paidVideoAmount,
-      invoiced_creator_amount: fixedMoneyFromCents(invoicedCreatorAmount),
-      paid_creator_amount: fixedMoneyFromCents(paidCreatorAmount),
-      invoiced_ad_rights_amount: fixedMoneyFromCents(invoicedAdRightsAmount),
-      paid_ad_rights_amount: fixedMoneyFromCents(paidAdRightsAmount),
-      invoiced_creator_spend: fixedMoneyFromCents(invoicedCreatorSpend),
-      paid_creator_spend: fixedMoneyFromCents(paidCreatorSpend),
-      paid_total_amount: fixedMoneyFromCents(paidCreatorSpend)
-    };
-  });
-  const paidRecords = records.filter(record => record.paid);
-  const totalPaidVideoCount = paidRecords.reduce((total, record) => total + record.paid_video_count, 0);
-  const totalPaidVideoAmount = records.reduce((total, record) => total + Number(record.paid_video_amount), 0);
-  const totalInvoicedCreatorAmount = sumMoneyRows(records, "invoiced_creator_spend");
-  const totalPaidCreatorAmount = sumMoneyRows(records, "paid_creator_spend");
-  const totalInvoicedAdRightsAmount = sumMoneyRows(records, "invoiced_ad_rights_amount");
-  const totalPaidAdRightsAmount = sumMoneyRows(records, "paid_ad_rights_amount");
-  const totalProductCost = sumMoneyRows(records, "execution_product_cost");
-  const totalDeliveryCost = sumMoneyRows(records, "execution_delivery_cost");
-  const totalPaidAmount = sumMoneyRows(records, "paid_total_amount");
+  const paidRecords = records.filter(row => row.paid);
   return {
-    instagram_username: normalized,
+    instagram_username: profile.instagram_username,
     total_records: records.length,
     paid_records: paidRecords.length,
-    total_paid_video_count: totalPaidVideoCount,
-    total_paid_video_amount: totalPaidVideoAmount.toFixed(2),
-    total_invoiced_creator_amount: totalInvoicedCreatorAmount,
-    total_paid_creator_amount: totalPaidCreatorAmount,
-    total_invoiced_ad_rights_amount: totalInvoicedAdRightsAmount,
-    total_paid_ad_rights_amount: totalPaidAdRightsAmount,
-    total_product_cost: totalProductCost,
-    total_delivery_cost: totalDeliveryCost,
-    total_paid_amount: totalPaidAmount,
+    total_invoiced_creator_amount: sumMoneyRows(records, "invoiced_creator_spend"),
+    total_paid_creator_amount: sumMoneyRows(records, "paid_creator_spend"),
+    total_invoiced_ad_rights_amount: sumMoneyRows(records, "invoiced_ad_rights_amount"),
+    total_paid_ad_rights_amount: sumMoneyRows(records, "paid_ad_rights_amount"),
+    total_product_cost: sumMoneyRows(records, "execution_product_cost"),
+    total_delivery_cost: sumMoneyRows(records, "execution_delivery_cost"),
+    total_paid_amount: sumMoneyRows(records, "paid_total_amount"),
     records
   };
+}
+
+async function getCreatorProfileSpend(db, profileId) {
+  creatorId(profileId);
+  const identityIds = await getCreatorIdentityProfileIds(db, profileId);
+  const workRows = checkDb(await db.from("creator_works")
+    .select("id, work_status, creator_settlement_status, is_historical, work_data")
+    .in("creator_profile_id", identityIds), "creatorSpend").data || [];
+  if (!workRows.length) return { total_paid_creator_amount: "0.00" };
+  const payables = checkDb(await db.from("creator_payables")
+    .select("creator_work_id, amount, creator_amount, rights_purchase_id, status")
+    .in("creator_work_id", workRows.map(work => work.id)).eq("status", "paid"), "creatorSpend").data || [];
+  const paidByWork = new Map();
+  for (const payable of payables) {
+    const rows = paidByWork.get(payable.creator_work_id) || [];
+    rows.push(payable);
+    paidByWork.set(payable.creator_work_id, rows);
+  }
+  const money = value => {
+    if (value === null || value === undefined || value === "") return null;
+    try { return moneyCents(String(value), "Paid amount"); } catch { return null; }
+  };
+  let totalCents = 0n;
+  for (const work of workRows) {
+    const data = work.work_data && typeof work.work_data === "object" ? work.work_data : {};
+    const workPayables = paidByWork.get(work.id) || [];
+    const paidWorkPayables = workPayables.filter(row => !row.rights_purchase_id);
+    const recordedAmount = money(data.total_paid_amount);
+    let creatorAmount = recordedAmount;
+    if (creatorAmount === null && paidWorkPayables.length) {
+      creatorAmount = paidWorkPayables.reduce((sum, row) => sum + (money(row.creator_amount ?? row.amount) || 0n), 0n);
+    }
+    if (creatorAmount === null) {
+      const historicalAmount = historicalPaidWorkAmount(work, data);
+      creatorAmount = money(historicalAmount);
+    }
+    if (creatorAmount === null) continue;
+    const rightsAmount = workPayables.filter(row => row.rights_purchase_id)
+      .reduce((sum, row) => sum + (money(row.amount ?? row.ad_rights_amount) || 0n), 0n);
+    totalCents += creatorAmount + rightsAmount;
+  }
+  return { total_paid_creator_amount: fixedMoneyFromCents(totalCents) };
 }
 
 async function saveCreatorAttachmentRow(query, context, outcome) {
@@ -3259,6 +2693,9 @@ function normalizeWorkApproach(value, allowIncomplete = false) {
     } catch (error) {
       if (error?.name !== "CommercialTermsError") throw error;
       throw new CreatorError(error.message);
+    }
+    if (!allowIncomplete && commercialTerms.ad_rights.months < 1) {
+      throw new CreatorError("AD Rights duration must be at least one month");
     }
   }
   const approachInput = commercialTerms && !value?.quote
@@ -3364,24 +2801,35 @@ function creatorExecutionRpcError(error) {
   if (error.code === "42501") throw new CreatorError(error.message || "Active employee required", 403);
   if (["23514", "22023", "40001"].includes(error.code)) throw new CreatorError(error.message || "Execution changed; reload this work", 409);
   if (["42P01", "42703", "42883", "PGRST202", "PGRST204", "PGRST205"].includes(error.code)) {
-    throw new CreatorError("Execution video links are not ready. Apply creator_v2/066_creator_execution_video_links.sql before saving Execution.", 503);
+    throw new CreatorError("Creator Execution storage is not ready. Apply the current Creator Execution migrations before saving.", 503);
   }
   throw new CreatorError(error.message || "Creator Execution is unavailable", 500);
 }
 
 async function getCreatorWorkExecution(db, workId) {
   creatorId(workId);
-  const [executionResult, filesResult] = await Promise.all([
+  const [executionResult, filesResult, followupsResult, contractUpdatesResult] = await Promise.all([
     db.from("creator_work_executions").select("*").eq("creator_work_id", workId).maybeSingle(),
     db.from("creator_work_execution_contract_files")
+      .select("id, creator_work_id, storage_bucket, file_name, content_type, file_size_bytes, uploaded_by, uploaded_at")
+      .eq("creator_work_id", workId).order("uploaded_at", { ascending: true }),
+    db.from("creator_work_execution_followups").select("*")
+      .eq("creator_work_id", workId).order("revision", { ascending: false }).limit(1),
+    db.from("creator_work_execution_contract_updates")
       .select("id, creator_work_id, storage_bucket, file_name, content_type, file_size_bytes, uploaded_by, uploaded_at")
       .eq("creator_work_id", workId).order("uploaded_at", { ascending: true })
   ]);
   const execution = checkDb(executionResult, "creatorExecution").data;
-  const files = checkDb(filesResult, "creatorExecution").data || [];
-  return execution ? { ...execution, contract_files: files } : {
+  const confirmedFiles = checkDb(filesResult, "creatorExecution").data || [];
+  const followup = (checkDb(followupsResult, "creatorExecution").data || [])[0] || null;
+  const updateFiles = checkDb(contractUpdatesResult, "creatorExecution").data || [];
+  const files = [
+    ...confirmedFiles.map(file => ({ ...file, source: "confirmed" })),
+    ...updateFiles.map(file => ({ ...file, source: "update" }))
+  ];
+  return execution ? { ...execution, followup, contract_files: files } : {
     creator_work_id: workId, state: "empty", revision: 0, no_product: false,
-    products: [], contract_files: [], dispatch_snapshot: null
+    products: [], followup: null, contract_files: [], dispatch_snapshot: null
   };
 }
 
@@ -3417,9 +2865,6 @@ async function saveCreatorWorkExecutionDraft(db, workId, value, actorId) {
   const expectedRevision = input.expected_revision == null || input.expected_revision === "" ? 0 : Number(input.expected_revision);
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new CreatorError("Invalid Execution draft revision");
   const executionLink = httpUrl(input.execution_link, "Execution Link", false);
-  const rawVideoLinks = input.execution_video_links == null ? [] : input.execution_video_links;
-  if (!Array.isArray(rawVideoLinks) || rawVideoLinks.length > 20) throw new CreatorError("Execution supports up to 20 video links");
-  const executionVideoLinks = rawVideoLinks.map((url, index) => httpUrl(url, `Execution video link ${index + 1}`, true));
   const executionDate = dateOnly(input.execution_date, "Execution Date");
   const dispatchDate = noProduct ? null : dateOnly(input.dispatch_date, "Dispatch Date");
   const dispatchAddress = noProduct ? null : text(input.dispatch_address, "Dispatch address", 1000);
@@ -3427,13 +2872,36 @@ async function saveCreatorWorkExecutionDraft(db, workId, value, actorId) {
   const awb = noProduct ? null : text(input.awb, "AWB", 120);
   const result = await db.rpc("save_creator_work_execution_draft", {
     p_creator_work_id: workId, p_expected_revision: expectedRevision, p_no_product: noProduct,
-    p_execution_link: executionLink, p_execution_video_links: executionVideoLinks,
+    p_execution_link: executionLink,
     p_execution_date: executionDate, p_products: productRows,
     p_dispatch_address: dispatchAddress, p_courier_name: courierName, p_awb: awb,
     p_dispatch_date: dispatchDate, p_actor_id: actor
   });
   creatorExecutionRpcError(result.error);
   return result.data;
+}
+
+async function ensureCreatorWorkExecutionForContractUpload(db, workId, actorId) {
+  creatorId(workId);
+  const readCurrent = async () => checkDb(await db.from("creator_work_executions")
+    .select("state, revision").eq("creator_work_id", workId).maybeSingle(), "creatorExecution").data;
+  let current = await readCurrent();
+  if (!current) {
+    try {
+      current = await saveCreatorWorkExecutionDraft(db, workId, {
+        expected_revision: 0, no_product: false, execution_link: "",
+        execution_date: "", products: [], dispatch_address: "", courier_name: "", awb: "", dispatch_date: ""
+      }, actorId);
+    } catch (error) {
+      // A concurrent contract upload may have created the empty draft first.
+      try { current = await readCurrent(); } catch { throw error; }
+      if (current?.state !== "draft") throw error;
+    }
+  }
+  if (!current || !["draft", "confirmed"].includes(current.state)) {
+    throw new CreatorError("Execution is not ready for contract files", 409);
+  }
+  return { state: current.state, revision: current.revision };
 }
 
 async function addCreatorWorkExecutionContractFiles(db, workId, files, actorId) {
@@ -3443,10 +2911,13 @@ async function addCreatorWorkExecutionContractFiles(db, workId, files, actorId) 
   if (!Array.isArray(files) || !files.length || files.length > 50) throw new CreatorError("Select between 1 and 50 contract files");
   const current = checkDb(await db.from("creator_work_executions").select("state")
     .eq("creator_work_id", workId).maybeSingle(), "creatorExecution").data;
-  if (!current || current.state === "confirmed") throw new CreatorError("Save an editable Execution draft before adding contracts", 409);
-  const existingFiles = checkDb(await db.from("creator_work_execution_contract_files").select("id")
-    .eq("creator_work_id", workId), "creatorExecution").data || [];
-  if (existingFiles.length + files.length > 50) throw new CreatorError("Keep the final contract set to 50 files or fewer");
+  if (!current) throw new CreatorError("Save the Execution draft before adding contracts", 409);
+  const isUpdate = current.state === "confirmed";
+  const table = isUpdate ? "creator_work_execution_contract_updates" : "creator_work_execution_contract_files";
+  const existingFiles = checkDb(await db.from(table).select("id").eq("creator_work_id", workId), "creatorExecution").data || [];
+  if (existingFiles.length + files.length > 50) {
+    throw new CreatorError(isUpdate ? "Keep contract updates to 50 files or fewer" : "Keep the final contract set to 50 files or fewer");
+  }
   const rows = files.map(file => ({
     creator_work_id: workId, storage_bucket: text(file.storage_bucket, "Contract storage bucket", 120, true),
     file_name: text(file.file_name, "Contract filename", 255, true),
@@ -3454,18 +2925,127 @@ async function addCreatorWorkExecutionContractFiles(db, workId, files, actorId) 
     content_type: text(file.content_type || "application/octet-stream", "Contract content type", 120, true),
     file_size_bytes: Number(exactInteger(file.file_size_bytes, "Contract file size")), uploaded_by: actor
   }));
-  const saved = checkDb(await db.from("creator_work_execution_contract_files").insert(rows)
+  const saved = checkDb(await db.from(table).insert(rows)
     .select("id, creator_work_id, storage_bucket, file_name, content_type, file_size_bytes, uploaded_by, uploaded_at"), "creatorExecution").data || [];
-  return saved;
+  return saved.map(file => ({ ...file, source: isUpdate ? "update" : "confirmed" }));
 }
 
 async function getCreatorWorkExecutionContractPath(db, workId, fileId) {
   creatorId(workId);
   const id = text(fileId, "Contract file id", 80, true);
-  const file = checkDb(await db.from("creator_work_execution_contract_files")
+  let file = checkDb(await db.from("creator_work_execution_contract_files")
+    .select("storage_bucket, storage_path").eq("creator_work_id", workId).eq("id", id).maybeSingle(), "creatorExecution").data;
+  if (!file) file = checkDb(await db.from("creator_work_execution_contract_updates")
     .select("storage_bucket, storage_path").eq("creator_work_id", workId).eq("id", id).maybeSingle(), "creatorExecution").data;
   if (!file?.storage_path) throw new CreatorError("Contract file not found", 404);
   return { ...file, ...await resolveCreatorDocumentStorage(db, file.storage_bucket, file.storage_path, "creatorExecution") };
+}
+
+async function assertHistoricalCreatorWork(db, workId, context = "historicalDocument") {
+  creatorId(workId);
+  const work = checkDb(await db.from("creator_works").select("id, is_historical")
+    .eq("id", workId).maybeSingle(), context).data;
+  if (!work) throw new CreatorError("Work not found", 404);
+  if (work.is_historical !== true) throw new CreatorError("Historical files can only be attached to historical work", 409);
+  return work;
+}
+
+async function listCreatorWorkHistoricalDocuments(db, workId) {
+  await assertHistoricalCreatorWork(db, workId);
+  return checkDb(await db.from("creator_work_historical_documents")
+    .select("id, creator_work_id, document_kind, file_name, content_type, file_size_bytes, uploaded_by, uploaded_at")
+    .eq("creator_work_id", workId)
+    .order("uploaded_at", { ascending: false }).order("id", { ascending: false }), "historicalDocument").data || [];
+}
+
+async function addCreatorWorkHistoricalDocuments(db, workId, documentKind, files, actorId) {
+  await assertHistoricalCreatorWork(db, workId);
+  const kind = String(documentKind || "").trim().toLowerCase();
+  if (!["contract", "invoice", "other"].includes(kind)) throw new CreatorError("Choose Contract, Invoice or Other");
+  if (!Array.isArray(files) || files.length < 1 || files.length > 50) throw new CreatorError("Select between 1 and 50 files");
+  const actor = actorId ? creatorId(actorId) : null;
+  if (!actor) throw new CreatorError("Uploader identity is required", 403);
+  const rows = files.map(file => {
+    const size = Number(exactInteger(file.file_size_bytes, "File size"));
+    if (size < 1 || size > 20 * 1024 * 1024) throw new CreatorError("Each file must be 20 MB or smaller");
+    return {
+      creator_work_id: workId, document_kind: kind,
+      storage_bucket: text(file.storage_bucket || "creator-private-documents", "Storage bucket", 120, true),
+      storage_path: text(file.storage_path, "Storage path", 1000, true),
+      file_name: text(file.file_name, "File name", 255, true),
+      content_type: text(file.content_type || "application/octet-stream", "Content type", 120, true),
+      file_size_bytes: size, uploaded_by: actor
+    };
+  });
+  checkDb(await db.from("creator_work_historical_documents")
+    .upsert(rows, { onConflict: "creator_work_id,document_kind,storage_bucket,storage_path", ignoreDuplicates: true }), "historicalDocument");
+  return listCreatorWorkHistoricalDocuments(db, workId);
+}
+
+async function getCreatorWorkHistoricalDocumentPath(db, workId, fileId) {
+  creatorId(workId); creatorId(fileId);
+  await assertHistoricalCreatorWork(db, workId);
+  const file = checkDb(await db.from("creator_work_historical_documents")
+    .select("id, creator_work_id, document_kind, storage_bucket, storage_path, file_name, content_type")
+    .eq("id", fileId).eq("creator_work_id", workId).maybeSingle(), "historicalDocument").data;
+  if (!file?.storage_path) throw new CreatorError("Historical file not found", 404);
+  return { ...file, ...await resolveCreatorDocumentStorage(db, file.storage_bucket, file.storage_path, "historicalDocument") };
+}
+
+function creatorExecutionFollowupRpcError(error) {
+  if (!error) return;
+  if (error.code === "P0002") throw new CreatorError(error.message || "Creator work not found", 404);
+  if (error.code === "42501") throw new CreatorError(error.message || "Active employee required", 403);
+  if (["23514", "22023", "22007", "40001", "23505"].includes(error.code)) {
+    throw new CreatorError(error.message || "Execution details changed; reload this work", 409);
+  }
+  if (["42P01", "42703", "42883", "PGRST202", "PGRST204", "PGRST205"].includes(error.code)) {
+    throw new CreatorError("Execution follow-up updates are not ready. Apply creator_v2/094_creator_execution_followup_updates.sql before saving.", 503);
+  }
+  throw new CreatorError(error.message || "Execution details could not be saved", 500);
+}
+
+async function saveCreatorWorkExecutionFollowup(db, workId, value, actorId) {
+  creatorId(workId);
+  const input = objectInput(value, "Execution update");
+  const actor = actorId ? creatorId(actorId) : null;
+  if (!actor) throw new CreatorError("Recorder identity is required", 403);
+  const expectedRevision = input.expected_revision == null || input.expected_revision === "" ? 0 : Number(input.expected_revision);
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new CreatorError("Invalid Execution update revision");
+  const noProduct = input.no_product === true || input.no_product === "true";
+  let products = input.products;
+  if (typeof products === "string") {
+    try { products = JSON.parse(products); } catch { throw new CreatorError("Products must be valid JSON"); }
+  }
+  if (!Array.isArray(products)) throw new CreatorError("Products must be a list");
+  if (products.length > 50) throw new CreatorError("Execution supports up to 50 product rows");
+  const productRows = products.filter(row => {
+    const product = row && typeof row === "object" ? row : {};
+    return String(product.name ?? "").trim() !== "";
+  }).map((row, index) => {
+    const product = objectInput(row, `Product ${index + 1}`);
+    const name = text(product.name, `Product ${index + 1} name`, 200, true);
+    const quantityValue = exactInteger(product.quantity, `Quantity for ${name}`);
+    const quantity = quantityValue === null ? null : Number(quantityValue);
+    if (!quantity || quantity < 1 || quantity > 1000000) throw new CreatorError(`Quantity for ${name} must be between 1 and 1,000,000`);
+    return { name, quantity };
+  });
+  if (noProduct && productRows.length) throw new CreatorError("No-product work cannot include dispatch products");
+  const executionLink = httpUrl(input.execution_link, "Execution Link", false);
+  const executionDate = dateOnly(input.execution_date, "Execution Date");
+  const dispatchDate = noProduct ? null : dateOnly(input.dispatch_date, "Dispatch Date");
+  const dispatchAddress = noProduct ? null : text(input.dispatch_address, "Dispatch address", 1000);
+  const courierName = noProduct ? null : text(input.courier_name, "Courier", 120);
+  const awb = noProduct ? null : text(input.awb, "AWB", 120);
+  const result = await db.rpc("save_creator_work_execution_followup", {
+    p_creator_work_id: workId, p_expected_revision: expectedRevision, p_no_product: noProduct,
+    p_execution_link: executionLink,
+    p_execution_date: executionDate, p_products: productRows,
+    p_dispatch_address: dispatchAddress, p_courier_name: courierName, p_awb: awb,
+    p_dispatch_date: dispatchDate, p_actor_id: actor
+  });
+  creatorExecutionFollowupRpcError(result.error);
+  return result.data;
 }
 
 async function confirmCreatorWorkExecution(db, workId, value, actorId) {
@@ -3504,56 +3084,6 @@ async function confirmCreatorWorkExecution(db, workId, value, actorId) {
   });
   creatorExecutionRpcError(result.error);
   return result.data;
-}
-
-function creatorContentRpcError(error) {
-  if (!error) return;
-  if (error.code === "P0002") throw new CreatorError(error.message || "Content record not found", 404);
-  if (error.code === "42501") throw new CreatorError(error.message || "Active employee required", 403);
-  if (["23505", "23514", "22023", "40001"].includes(error.code)) throw new CreatorError(error.message || "Content record changed; reload this work", 409);
-  if (["42P01", "42703", "42883", "PGRST202", "PGRST204", "PGRST205"].includes(error.code)) {
-    throw new CreatorError("Content delivery is not ready. Apply backend/sql/creator_v2/011_creator_content_delivery.sql before using it.", 503);
-  }
-  throw new CreatorError(error.message || "Creator content history is unavailable", 500);
-}
-
-async function getCreatorWorkContent(db, workId) {
-  creatorId(workId);
-  const [workResult, statusResult, unitsResult] = await Promise.all([
-    db.from("creator_works").select("id, work_status, archived_at").eq("id", workId).maybeSingle(),
-    db.from("creator_work_content_status").select("creator_work_id, required_units, delivered_units, content_status, unknown_history_units").eq("creator_work_id", workId).maybeSingle(),
-    db.from("creator_content_unit_status").select("content_unit_id, creator_work_id, ordinal, label, delivered_on, revisions_requested, revisions_received, revision_outstanding, publication_count, delivery_history_unknown").eq("creator_work_id", workId).order("ordinal", { ascending: true })
-  ]);
-  const work = checkDb(workResult, "creatorContent").data;
-  if (!work) throw new CreatorError("Creator work not found", 404);
-  const status = checkDb(statusResult, "creatorContent").data || { creator_work_id: workId, required_units: 0, delivered_units: 0, content_status: "deliverables_unknown", unknown_history_units: 0 };
-  const units = checkDb(unitsResult, "creatorContent").data || [];
-  const unitIds = units.map(unit => unit.content_unit_id);
-  const [eventsResult, publicationsResult] = unitIds.length ? await Promise.all([
-    db.from("creator_content_unit_events").select("id, content_unit_id, event_kind, event_date, note, created_by, recorded_at").in("content_unit_id", unitIds).order("recorded_at", { ascending: true }).order("id", { ascending: true }),
-    db.from("creator_content_publications").select("id, content_unit_id, publication_url, published_on, created_by, created_at").in("content_unit_id", unitIds).order("published_on", { ascending: true }).order("id", { ascending: true })
-  ]) : [{ data: [], error: null }, { data: [], error: null }];
-  const events = checkDb(eventsResult, "creatorContent").data || [];
-  const publications = checkDb(publicationsResult, "creatorContent").data || [];
-  const actorIds = [...new Set([...events.map(row => row.created_by), ...publications.map(row => row.created_by)].filter(Boolean))];
-  const actorRows = actorIds.length
-    ? checkDb(await db.from("employee_users").select("id, employee_name").in("id", actorIds), "creatorContent").data || []
-    : [];
-  const actorNames = new Map(actorRows.map(actor => [actor.id, actor.employee_name]));
-  const named = rows => rows.map(row => ({ ...row, actor_name: actorNames.get(row.created_by) || (row.created_by ? "Former team member" : "Name not recorded") }));
-  const eventsByUnit = new Map();
-  for (const event of named(events)) {
-    if (!eventsByUnit.has(event.content_unit_id)) eventsByUnit.set(event.content_unit_id, []);
-    eventsByUnit.get(event.content_unit_id).push(event);
-  }
-  const publicationsByUnit = new Map();
-  for (const publication of named(publications)) {
-    if (!publicationsByUnit.has(publication.content_unit_id)) publicationsByUnit.set(publication.content_unit_id, []);
-    publicationsByUnit.get(publication.content_unit_id).push(publication);
-  }
-  return { work, status, units: units.map(unit => ({
-    ...unit, events: eventsByUnit.get(unit.content_unit_id) || [], publications: publicationsByUnit.get(unit.content_unit_id) || []
-  })) };
 }
 
 function creatorFollowupRpcError(error) {
@@ -3627,756 +3157,6 @@ async function transitionCreatorWorkFollowup(db, workId, followupId, value, acto
   return result.data;
 }
 
-async function recordCreatorContentUnitEvent(db, workId, unitId, value, actorId) {
-  creatorId(workId); creatorId(unitId);
-  const input = objectInput(value, "Content event");
-  const actor = actorId ? creatorId(actorId) : null;
-  if (!actor) throw new CreatorError("Recorder identity is required", 403);
-  const eventKind = text(input.event_kind, "Content event", 30, true)?.toUpperCase();
-  if (!["DELIVERED", "FEEDBACK", "REVISION_REQUESTED", "REVISION_RECEIVED"].includes(eventKind)) throw new CreatorError("Choose a supported content event");
-  const eventDate = dateOnly(input.event_date, "Content event date", true);
-  const note = text(input.note, "Feedback or revision note", 3000);
-  if (["FEEDBACK", "REVISION_REQUESTED"].includes(eventKind) && !note) throw new CreatorError("Enter feedback or revision details");
-  const result = await db.rpc("record_creator_content_unit_event", {
-    p_creator_work_id: workId, p_content_unit_id: unitId, p_event_kind: eventKind,
-    p_event_date: eventDate, p_note: note, p_actor_id: actor
-  });
-  creatorContentRpcError(result.error);
-  return result.data;
-}
-
-async function addCreatorContentPublication(db, workId, unitId, value, actorId) {
-  creatorId(workId); creatorId(unitId);
-  const input = objectInput(value, "Publication");
-  const actor = actorId ? creatorId(actorId) : null;
-  if (!actor) throw new CreatorError("Recorder identity is required", 403);
-  const publicationUrl = httpUrl(input.publication_url, "Publication URL", true);
-  const publishedOn = dateOnly(input.published_on, "Publication date", true);
-  const result = await db.rpc("add_creator_content_publication", {
-    p_creator_work_id: workId, p_content_unit_id: unitId,
-    p_publication_url: publicationUrl, p_published_on: publishedOn, p_actor_id: actor
-  });
-  creatorContentRpcError(result.error);
-  return result.data;
-}
-
-async function updateCreatorWorkflowNegotiation(db, id, value, actorId = null) {
-  const creatorIdValue = creatorId(id);
-  const current = checkDb(await db.from("influencers")
-    .select("id, quotation, quotation_status, negotiation_decision, negotiation_rounds")
-    .eq("id", creatorIdValue)
-    .maybeSingle(), "workflowNegotiation");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  if (current.data.quotation_status === "declined" || current.data.negotiation_decision === "rejected") {
-    throw new CreatorError("This work was already rejected. Create a new work record to restart negotiations.", 409);
-  }
-  const payload = normalizeCreatorWorkflowNegotiation(value, current.data.quotation);
-  const actor = actorId ? creatorId(actorId) : null;
-  const previousRounds = new Map((Array.isArray(current.data.negotiation_rounds) ? current.data.negotiation_rounds : [])
-    .map(round => [Number(round?.quotation_number), round]));
-  payload.negotiation_rounds = payload.negotiation_rounds.map(round => {
-    const previous = previousRounds.get(round.quotation_number);
-    const changed = !previous || String(previous.price ?? "") !== String(round.price ?? "") || previous.status !== round.status;
-    return { ...round, actor_id: changed ? actor : previous?.actor_id || null };
-  });
-  const result = checkDb(await db.from("influencers")
-    .update(payload)
-    .eq("id", creatorIdValue)
-    .select("id, negotiated_rate, negotiation_decision, negotiation_next_action, negotiation_rounds, accepted_quotation_number, accepted_quotation_price, negotiation_completed, negotiation_saved_at, payment_available")
-    .maybeSingle(), "workflowNegotiation");
-  if (!result.data) throw new CreatorError("Creator not found", 404);
-  if (payload.negotiation_decision === "team_accepted") {
-    const workUpdate = checkDb(await db.from("creator_works")
-      .update({ team_response_status: "accepted", team_response_by: actor, team_response_at: payload.negotiation_saved_at })
-      .eq("legacy_influencer_id", creatorIdValue).select("id"), "workflowNegotiation");
-    if (!(workUpdate.data || []).length) throw new CreatorError("Could not find the linked work to record the team acceptance", 404);
-  }
-  return result.data;
-}
-
-async function confirmCreatorWorkflowNegotiation(db, id, confirmedBy = null) {
-  const creatorIdValue = creatorId(id);
-  const current = checkDb(await db.from("influencers")
-    .select("id, quotation, negotiated_rate, negotiation_decision, negotiation_next_action, negotiation_rounds, accepted_quotation_number, accepted_quotation_price")
-    .eq("id", creatorIdValue)
-    .maybeSingle(), "workflowNegotiation");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  const firstQuote = quoteMoney(current.data.quotation, "Creator Quotation");
-  const isFounderConfirmation = current.data.negotiation_decision === "awaiting_founder_confirmation";
-  const isAnshulRequest = current.data.negotiation_decision === "above_closing_rate" && current.data.negotiation_next_action === "send_request_to_anshul";
-  if (!isFounderConfirmation && !isAnshulRequest) {
-    throw new CreatorError("This quotation is not awaiting Founder review", 409);
-  }
-  const acceptedPrice = quoteMoney(isAnshulRequest ? current.data.accepted_quotation_price ?? current.data.negotiated_rate : current.data.accepted_quotation_price, "Accepted quotation price");
-  const rounds = Array.isArray(current.data.negotiation_rounds) ? current.data.negotiation_rounds : [];
-  const matchedPendingRound = rounds.find(round => round?.status === "pending" && Number(round?.price) === Number(acceptedPrice));
-  const acceptedNumberRaw = exactInteger(current.data.accepted_quotation_number ?? (isAnshulRequest ? matchedPendingRound?.quotation_number ?? 1 : null), "Accepted quotation number");
-  const acceptedRound = rounds.find(round => round?.status === "accepted");
-  const acceptedNumber = acceptedNumberRaw === null ? null : Number(acceptedNumberRaw);
-  const initialRateAccepted = acceptedNumber === 1 && Number(current.data.negotiated_rate) === Number(acceptedPrice);
-  const matchingRound = rounds.find(round => Number(round?.quotation_number) === acceptedNumber && Number(round?.price) === Number(acceptedPrice));
-  const laterRoundAccepted = acceptedRound && Number(acceptedRound.quotation_number) === acceptedNumber && Number(acceptedRound.price) === Number(acceptedPrice);
-  const laterRoundRequested = matchingRound && matchingRound.status === "pending";
-  if (firstQuote === null || acceptedPrice === null || (isFounderConfirmation && (acceptedNumber === null || (!initialRateAccepted && !laterRoundAccepted))) ||
-      (isAnshulRequest && ((!initialRateAccepted && !laterRoundRequested) || Number(acceptedPrice) <= Number(firstQuote) * 0.3))) {
-    throw new CreatorError("The pending quotation is invalid and cannot be confirmed");
-  }
-  const confirmedAt = new Date().toISOString();
-  const actorId = confirmedBy ? creatorId(confirmedBy) : null;
-  const payload = {
-    negotiation_decision: "founder_confirmed",
-    negotiation_next_action: "execution",
-    negotiation_completed: true,
-    negotiation_saved_at: confirmedAt,
-    founder_confirmed_at: confirmedAt,
-    founder_confirmed_by: actorId,
-    payment_available: false,
-    ...(isAnshulRequest ? {
-      accepted_quotation_number: acceptedNumber,
-      accepted_quotation_price: acceptedPrice,
-      negotiation_rounds: rounds.map(round => Number(round?.quotation_number) === acceptedNumber && Number(round?.price) === Number(acceptedPrice)
-        ? { ...round, status: "accepted" }
-        : round)
-    } : {})
-  };
-  const result = checkDb(await db.from("influencers")
-    .update(payload)
-    .eq("id", creatorIdValue)
-    .select("id, negotiated_rate, negotiation_decision, negotiation_next_action, negotiation_rounds, accepted_quotation_number, accepted_quotation_price, negotiation_completed, negotiation_saved_at, founder_confirmed_at, founder_confirmed_by, payment_available")
-    .maybeSingle(), "workflowNegotiation");
-  if (!result.data) throw new CreatorError("Creator not found", 404);
-  return result.data;
-}
-
-async function rejectCreatorWorkflowNegotiation(db, id, rejectionReason, rejectedBy = null) {
-  const reason = text(rejectionReason, "Rejection reason", 1000, true);
-  const actorId = rejectedBy ? creatorId(rejectedBy) : null;
-  const creatorIdValue = creatorId(id);
-  const current = checkDb(await db.from("influencers")
-    .select("id, negotiation_decision, negotiation_next_action, negotiation_rounds, accepted_quotation_number")
-    .eq("id", creatorIdValue)
-    .maybeSingle(), "workflowNegotiation");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  const isFounderConfirmation = current.data.negotiation_decision === "awaiting_founder_confirmation";
-  const isAnshulRequest = current.data.negotiation_decision === "above_closing_rate" && current.data.negotiation_next_action === "send_request_to_anshul";
-  if (!isFounderConfirmation && !isAnshulRequest) throw new CreatorError("This quotation is not awaiting Founder review", 409);
-  const rejectedAt = new Date().toISOString();
-  const result = checkDb(await db.from("influencers")
-    .update({
-      quotation_status: "declined",
-      quotation_status_updated_at: rejectedAt,
-      rejection_reason: reason,
-      rejected_at: rejectedAt,
-      rejected_by: actorId,
-      rejection_source: "founder",
-      negotiation_decision: "rejected",
-      negotiation_next_action: null,
-      accepted_quotation_number: null,
-      accepted_quotation_price: null,
-      negotiation_completed: false,
-      negotiation_saved_at: rejectedAt,
-      founder_confirmed_at: null,
-      payment_available: false
-    })
-    .eq("id", creatorIdValue)
-    .select("id, quotation_status, quotation_status_updated_at, rejection_reason, rejected_at, rejected_by, rejection_source, negotiated_rate, negotiation_decision, negotiation_next_action, accepted_quotation_number, accepted_quotation_price, negotiation_completed, negotiation_saved_at, founder_confirmed_at, payment_available")
-    .maybeSingle(), "workflowNegotiation");
-  if (!result.data) throw new CreatorError("Creator not found", 404);
-  return result.data;
-}
-
-async function rejectCreatorNegotiation(db, id, rejectionReason, rejectedBy = null) {
-  const reason = text(rejectionReason, "Rejection reason", 1000, true);
-  const actorId = rejectedBy ? creatorId(rejectedBy) : null;
-  const creatorIdValue = creatorId(id);
-  const current = checkDb(await db.from("influencers")
-    .select("id, quotation_status, negotiation_completed, negotiation_decision, execution_saved_at, payment_invoice_path")
-    .eq("id", creatorIdValue)
-    .maybeSingle(), "workflowNegotiation");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  if (current.data.quotation_status === "declined" || current.data.negotiation_decision === "rejected") {
-    throw new CreatorError("This creator has already been rejected", 409);
-  }
-  if (current.data.negotiation_completed || current.data.execution_saved_at || current.data.payment_invoice_path) {
-    throw new CreatorError("Negotiation is already complete and cannot be rejected", 409);
-  }
-
-  const rejectedAt = new Date().toISOString();
-  const result = checkDb(await db.from("influencers")
-    .update({
-      quotation_status: "declined",
-      quotation_status_updated_at: rejectedAt,
-      rejection_reason: reason,
-      rejected_at: rejectedAt,
-      rejected_by: actorId,
-      negotiation_decision: "rejected",
-      negotiation_next_action: null,
-      accepted_quotation_number: null,
-      accepted_quotation_price: null,
-      negotiation_completed: false,
-      negotiation_saved_at: rejectedAt,
-      founder_confirmed_at: null,
-      payment_available: false
-    })
-    .eq("id", creatorIdValue)
-    .select("id, quotation_status, quotation_status_updated_at, rejection_reason, rejected_at, rejected_by, rejection_source, negotiated_rate, negotiation_decision, negotiation_next_action, accepted_quotation_number, accepted_quotation_price, negotiation_completed, negotiation_saved_at, founder_confirmed_at, payment_available")
-    .maybeSingle(), "workflowNegotiation");
-  if (!result.data) throw new CreatorError("Creator not found", 404);
-  return result.data;
-}
-
-function normalizeCreatorExecution(value, acceptedCreatorCost) {
-  const input = objectInput(value, "Execution");
-  const noProduct = input.no_product === true || input.no_product === "true";
-  if (!noProduct && (!Array.isArray(input.products) || input.products.length < 1 || input.products.length > 50)) {
-    throw new CreatorError("Products to dispatch must contain between 1 and 50 rows");
-  }
-  const productsByName = new Map();
-  for (const [index, product] of (noProduct ? [] : input.products).entries()) {
-    const row = objectInput(product, `Product ${index + 1}`);
-    const componentName = text(row.component_name, `Product ${index + 1}`, 200, true);
-    const quantityRaw = exactInteger(row.quantity, `Quantity for ${componentName}`);
-    const quantity = quantityRaw === null ? null : Number(quantityRaw);
-    if (!quantity || quantity < 1 || quantity > 1000000) {
-      throw new CreatorError(`Quantity for ${componentName} must be between 1 and 1,000,000`);
-    }
-    const key = componentName.toLocaleLowerCase();
-    const existing = productsByName.get(key);
-    productsByName.set(key, {
-      component_name: existing?.component_name || componentName,
-      quantity: (existing?.quantity || 0) + quantity
-    });
-  }
-  const creatorCost = exactDecimal(acceptedCreatorCost, "Accepted creator rate", 10, 9999999999.99);
-  const advance = exactDecimal(input.advance, "Advance", 10, 9999999999.99);
-  if (creatorCost === null || advance === null) {
-    throw new CreatorError("Advance and the Founder-approved Creator Cost are required");
-  }
-  if (Number(creatorCost) > 0 && Number(advance) >= Number(creatorCost)) throw new CreatorError("Advance must be less than the Accepted Creator Rate");
-  return {
-    execution_no_product: noProduct,
-    execution_contract_path: text(input.contract_path, "Contract path", 1000, true),
-    execution_contract_file_name: text(input.contract_file_name, "Contract filename", 255, true),
-    execution_products: [...productsByName.values()],
-    execution_tracking_link: noProduct ? null : httpUrl(input.tracking_link, "Tracking Link", false),
-    execution_dispatch_date: noProduct ? null : dateOnly(input.dispatch_date, "Dispatch Date"),
-    execution_product_reached_date: noProduct ? null : dateOnly(input.product_reached_date, "Product Reached Date"),
-    execution_link: httpUrl(input.execution_link, "Execution Link", false),
-    execution_date: dateOnly(input.execution_date, "Execution Date"),
-    execution_advance: advance,
-    execution_remaining: (Number(creatorCost) - Number(advance)).toFixed(2)
-  };
-}
-
-function normalizeCreatorPayment(value) {
-  const input = objectInput(value, "Payment details");
-  const payment = {
-    payment_contract_date: dateOnly(input.contract_date, "Date of Execution"),
-    payment_terms: text(input.payment_terms, "Payment Terms", 1000),
-    payment_unpaid_date: dateOnly(input.unpaid_payment_date, "Date of Payment (Unpaid)"),
-    payment_invoice_path: text(input.invoice_path, "Invoice", 1000, true)
-  };
-  if (Object.hasOwn(input, "unpaid_amount")) {
-    payment.execution_remaining = exactDecimal(input.unpaid_amount, "Unpaid Balance", 10, 9999999999.99);
-  }
-  return payment;
-}
-
-async function updateCreatorExecution(db, id, value, outcome = {}) {
-  const creatorIdValue = creatorId(id);
-  const current = checkDb(await db.from("influencers")
-    .select("*")
-    .eq("id", creatorIdValue)
-    .maybeSingle(), "execution");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  const linkedWorkResult = await db.from("creator_works").select("id")
-    .eq("legacy_influencer_id", creatorIdValue).maybeSingle();
-  const linkedWork = checkDb(linkedWorkResult, "executionWorkLink").data;
-  if (linkedWork) {
-    const nativeResult = await db.from("creator_work_executions").select("state")
-      .eq("creator_work_id", linkedWork.id).maybeSingle();
-    if (!nativeResult.error && nativeResult.data) {
-      throw new CreatorError("Use the work-scoped Execution record; it can no longer be edited through the legacy creator form.", 409);
-    }
-    if (nativeResult.error && !["42P01", "PGRST205"].includes(nativeResult.error.code)) checkDb(nativeResult, "executionWorkLink");
-  }
-  if (!["founder_confirmed", "team_accepted"].includes(current.data.negotiation_decision) || current.data.negotiation_completed !== true) {
-    throw new CreatorError("The deal must be accepted before Execution can be saved", 409);
-  }
-  const acceptedPrice = quoteMoney(current.data.accepted_quotation_price, "Accepted creator rate");
-  const execution = normalizeCreatorExecution({
-    ...value,
-    contract_path: value.contract_path || current.data.execution_contract_path,
-    contract_file_name: value.contract_file_name || current.data.execution_contract_file_name
-  }, acceptedPrice);
-  const savedAt = new Date().toISOString();
-  return saveCreatorAttachmentRow(db.from("influencers")
-    .update({ ...execution, execution_saved_at: savedAt })
-    .eq("id", creatorIdValue)
-    .select("id, founder_confirmed_at, execution_contract_path, execution_contract_file_name, execution_no_product, execution_products, execution_tracking_link, execution_dispatch_date, execution_product_reached_date, execution_link, execution_date, execution_advance, execution_remaining, execution_saved_at"),
-    "execution", outcome);
-}
-
-function paymentJson(value, name) {
-  try { return typeof value === "string" ? JSON.parse(value) : value; }
-  catch { throw new CreatorError(`${name} must be valid JSON`); }
-}
-
-function adRightsRowsFromInput(value) {
-  if (!value || value.ad_rights_entries === undefined) return [];
-  const entries = paymentJson(value.ad_rights_entries, "AD Rights entries");
-  if (!Array.isArray(entries)) throw new CreatorError("AD Rights entries must be an array");
-  return entries;
-}
-
-function assertLegacyAdRightsInvoiceUploadsAllowed(current, entryIds, actorId, submittedRows = []) {
-  if (!entryIds.length) return;
-  if (!actorId || String(current.assigned_team_member_id || "") !== String(actorId)) {
-    throw new CreatorError("Only the assigned handler may attach AD Rights invoices", 403);
-  }
-  const approvals = Array.isArray(current.payment_ad_rights_approval) ? current.payment_ad_rights_approval : [];
-  const invoices = Array.isArray(current.payment_ad_rights_invoices) ? current.payment_ad_rights_invoices : [];
-  for (const rawId of entryIds) {
-    if (typeof rawId !== "string" || !UUID.test(rawId)) throw new CreatorError("Invalid AD Rights invoice entry id");
-    const id = rawId.toLowerCase();
-    const submitted = submittedRows.find(row => row?.entry_id?.toLowerCase() === id);
-    if (!submitted) throw new CreatorError("Invoice upload has no matching AD Rights entry");
-    const directApproval = approvals.find(row => row.entry_id?.toLowerCase() === id);
-    const sameValueRows = submitted
-      ? invoices.filter(row => moneyCents(row.rate, "AD Rights rate") === moneyCents(submitted.rate, "AD Rights rate") && String(row.months) === String(submitted.months))
-      : [];
-    const sameValueSubmittedRows = submitted
-      ? submittedRows.filter(row => moneyCents(row.rate, "AD Rights rate") === moneyCents(submitted.rate, "AD Rights rate") && String(row.months) === String(submitted.months))
-      : [];
-    const legacyApprovals = !directApproval && submitted && Object.hasOwn(submitted, "legacy_index")
-      ? approvals.filter(row => moneyCents(row.rate, "AD Rights rate") === moneyCents(submitted.rate, "AD Rights rate") && String(row.months) === String(submitted.months))
-      : [];
-    const linkedApproval = !directApproval && sameValueRows.length === 1 && sameValueSubmittedRows.length === 1
-      ? approvals.find(row => row.entry_id?.toLowerCase() === sameValueRows[0].entry_id?.toLowerCase())
-      : null;
-    const approval = directApproval || linkedApproval || (legacyApprovals.length === 1 ? legacyApprovals[0] : null);
-    if (approval?.status === "approved") {
-      throw new CreatorError("Founder-approved AD Rights invoice sets are immutable", 409);
-    }
-    if (invoices.some(row => row.entry_id?.toLowerCase() === id && row.invoice_path)) {
-      throw new CreatorError("Ask the Founder to delete the current invoice before attaching a replacement", 409);
-    }
-    if (sameValueRows.some(row => row.invoice_path) && sameValueSubmittedRows.length === 1 &&
-        !sameValueRows.some(row => row.entry_id?.toLowerCase() === id)) {
-      throw new CreatorError("Ask the Founder to delete the current invoice before attaching a replacement", 409);
-    }
-  }
-}
-
-async function assertLegacyAdRightsInvoiceUploadsAllowedForCreator(db, id, entryIds, actorId, value) {
-  if (!entryIds.length) return;
-  const current = checkDb(await db.from("influencers")
-    .select("id, assigned_team_member_id, payment_ad_rights_invoices, payment_ad_rights_approval")
-    .eq("id", creatorId(id)).maybeSingle(), "payment");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  assertLegacyAdRightsInvoiceUploadsAllowed(current.data, entryIds, actorId, adRightsRowsFromInput(value));
-}
-
-function prepareAdRightsInvoices(value, current, uploads = {}) {
-  const amounts = normalizePaymentAdRights(value, current);
-  if (value.ad_rights_invoice_version === undefined) {
-    if (Object.keys(uploads).length || (amounts.provided && amounts.value !== (current.payment_ad_rights ?? null))) {
-      throw new CreatorError("Reload Payment to save AD Rights with invoices", 409);
-    }
-    return { amounts, invoices: undefined };
-  }
-  if (value.ad_rights_invoice_version !== "1") throw new CreatorError("Unsupported AD Rights invoice version");
-  const baseline = objectInput(paymentJson(value.ad_rights_baseline, "AD Rights baseline"), "AD Rights baseline");
-  if (!Object.hasOwn(baseline, "amounts") || !Object.hasOwn(baseline, "invoices")) throw new CreatorError("AD Rights baseline requires amounts and invoices");
-  if (baseline.amounts !== (current.payment_ad_rights ?? null) ||
-      !isDeepStrictEqual(baseline.invoices ?? [], current.payment_ad_rights_invoices ?? [])) {
-    throw new CreatorError("AD Rights changed; reload Payment before saving", 409);
-  }
-  const entries = paymentJson(value.ad_rights_entries, "AD Rights entries");
-  if (!Array.isArray(entries) || entries.length > 50) throw new CreatorError("AD Rights entries must contain 50 records or fewer");
-  const lockedApprovalEntries = (current.payment_ad_rights_approval || []).filter(entry => entry.status === "approved" || entry.status === "pending");
-  const existing = current.payment_ad_rights_invoices;
-  if (existing != null && !Array.isArray(existing)) throw new CreatorError("Invalid saved AD Rights metadata", 409);
-  const legacy = (current.payment_ad_rights || "").split(";").filter(Boolean);
-  for (const lockedApproval of lockedApprovalEntries) {
-    let submitted = entries.find(entry => entry.entry_id?.toLowerCase() === lockedApproval.entry_id?.toLowerCase());
-    if (!submitted) {
-      const sameApprovedValue = item => moneyCents(item.rate, "AD Rights rate") === moneyCents(lockedApproval.rate, "AD Rights rate") && String(item.months) === String(lockedApproval.months);
-      const approvalCount = lockedApprovalEntries.filter(sameApprovedValue).length;
-      if (approvalCount === 1 && Array.isArray(existing) && existing.length) {
-        const matchingSaved = existing.filter(sameApprovedValue);
-        if (matchingSaved.length === 1) submitted = entries.find(entry => entry.entry_id?.toLowerCase() === matchingSaved[0].entry_id?.toLowerCase());
-      } else if (approvalCount === 1 && (!Array.isArray(existing) || existing.length === 0)) {
-        const matchingLegacy = legacy.map((item, index) => ({ item, index, match: /^(\d+(?:\.\d{1,2})?)\*(\d+)=/.exec(item) })).filter(row => row.match &&
-          moneyCents(row.match[1], "AD Rights rate") === moneyCents(lockedApproval.rate, "AD Rights rate") && row.match[2] === String(lockedApproval.months));
-        if (matchingLegacy.length === 1) submitted = entries.find(entry => entry.legacy_index === matchingLegacy[0].index);
-      }
-    }
-    if (!submitted || moneyCents(submitted.rate, "AD Rights rate") !== moneyCents(lockedApproval.rate, "AD Rights rate") || String(submitted.months) !== String(lockedApproval.months)) {
-      throw new CreatorError(lockedApproval.status === "pending"
-        ? "AD Rights values cannot be changed while awaiting Founder approval"
-        : "Founder-approved AD Rights rows cannot be removed or changed", 409);
-    }
-  }
-  for (const savedInvoice of (existing || []).filter(entry => entry.invoice_path)) {
-    let submitted = entries.find(entry => entry.entry_id?.toLowerCase() === savedInvoice.entry_id?.toLowerCase());
-    if (!submitted) {
-      const matchingSaved = (existing || []).filter(entry => moneyCents(entry.rate, "AD Rights rate") === moneyCents(savedInvoice.rate, "AD Rights rate") && String(entry.months) === String(savedInvoice.months));
-      const matchingSubmitted = entries.filter(entry => moneyCents(entry.rate, "AD Rights rate") === moneyCents(savedInvoice.rate, "AD Rights rate") && String(entry.months) === String(savedInvoice.months));
-      if (matchingSaved.length === 1 && matchingSubmitted.length === 1) submitted = matchingSubmitted[0];
-    }
-    if (!submitted || moneyCents(submitted.rate, "AD Rights rate") !== moneyCents(savedInvoice.rate, "AD Rights rate") || String(submitted.months) !== String(savedInvoice.months)) {
-      throw new CreatorError("AD Rights rows with saved invoices cannot be removed or changed", 409);
-    }
-  }
-  const oldRows = new Map((existing || []).map(row => [row.entry_id?.toLowerCase(), row]));
-  const usedIds = new Set();
-  const usedIndices = new Set();
-  const invoices = entries.map(row => {
-    if (typeof row.entry_id !== "string" || !UUID.test(row.entry_id)) throw new CreatorError("AD Rights entry_id must be a UUID");
-    const id = row.entry_id.toLowerCase();
-    if (usedIds.has(id)) throw new CreatorError("Duplicate AD Rights entry_id");
-    usedIds.add(id);
-    const retained = oldRows.get(id);
-    const approvalEntries = Array.isArray(current.payment_ad_rights_approval) ? current.payment_ad_rights_approval : [];
-    const directApproval = approvalEntries.find(entry => entry.entry_id?.toLowerCase() === id);
-    const matchingSaved = (existing || []).filter(entry => moneyCents(entry.rate, "AD Rights rate") === moneyCents(row.rate, "AD Rights rate") && String(entry.months) === String(row.months));
-    const matchingSubmitted = entries.filter(entry => moneyCents(entry.rate, "AD Rights rate") === moneyCents(row.rate, "AD Rights rate") && String(entry.months) === String(row.months));
-    const legacyApprovalMatches = !directApproval && Object.hasOwn(row, "legacy_index")
-      ? approvalEntries.filter(entry => moneyCents(entry.rate, "AD Rights rate") === moneyCents(row.rate, "AD Rights rate") && String(entry.months) === String(row.months))
-      : [];
-    const matchedSavedApproval = !directApproval && matchingSaved.length === 1 && matchingSubmitted.length === 1
-      ? approvalEntries.find(entry => entry.entry_id?.toLowerCase() === matchingSaved[0].entry_id?.toLowerCase())
-      : null;
-    const approval = directApproval || matchedSavedApproval || (legacyApprovalMatches.length === 1 ? legacyApprovalMatches[0] : null);
-    if (approval?.status === "approved" && (moneyCents(approval.rate, "AD Rights rate") !== moneyCents(row.rate, "AD Rights rate") || String(approval.months) !== String(row.months))) {
-      throw new CreatorError("Founder-approved AD Rights values cannot be changed", 409);
-    }
-    let verifiedLegacy = false;
-    if (Object.hasOwn(row, "legacy_index")) {
-      const index = row.legacy_index;
-      if ((existing != null && existing.length > 0) || !Number.isInteger(index) || index < 0 || index >= legacy.length || usedIndices.has(index)) {
-        throw new CreatorError("Invalid AD Rights legacy_index");
-      }
-      usedIndices.add(index);
-      verifiedLegacy = true;
-    }
-    // Never accept invoice metadata or storage paths from the request body.
-    if (uploads[id] && approval?.status === "approved") throw new CreatorError("Founder-approved AD Rights invoice sets are immutable", 409);
-    if (uploads[id] && (retained?.invoice_path || (!retained && matchingSaved.length === 1 && matchingSubmitted.length === 1 && matchingSaved[0].invoice_path))) {
-      throw new CreatorError("Ask the Founder to delete the current invoice before attaching a replacement", 409);
-    }
-    const invoice = uploads[id] || (retained?.invoice_path ? {
-      path: retained.invoice_path, file_name: retained.file_name, content_type: retained.content_type
-    } : null);
-    if ((!invoice && !retained && !verifiedLegacy) && approval?.status === "approved") throw new CreatorError("Approved AD Rights rows cannot be changed", 409);
-    return {
-      entry_id: id,
-      rate: formatMoneyString(moneyCents(row.rate, "AD Rights rate")),
-      months: String(BigInt(row.months)),
-      invoice_path: invoice?.path || null,
-      file_name: invoice?.file_name || null,
-      content_type: invoice?.content_type || null,
-      invoice_deletion_history: retained?.invoice_deletion_history || []
-    };
-  });
-  if (Object.keys(uploads).some(id => !usedIds.has(id))) throw new CreatorError("Invoice upload has no matching AD Rights entry");
-  for (const [savedAmounts, savedInvoices] of [[current.payment_ad_rights, existing], [amounts.value, invoices]]) {
-    if (encodeURIComponent(JSON.stringify(savedInvoices ?? null)).length + encodeURIComponent(savedAmounts || "").length > 6000) {
-      throw new CreatorError("AD Rights invoice metadata exceeds the save limit; use fewer rows or shorter filenames");
-    }
-  }
-  return { amounts, invoices };
-}
-
-async function updateCreatorPayment(db, id, value, uploads = {}, outcome = {}, actorId = null) {
-  outcome.cleanupSafe = true; // Until the write starts, these new paths cannot be referenced.
-  const creatorIdValue = creatorId(id);
-  const current = checkDb(await db.from("influencers")
-    .select("*")
-    .eq("id", creatorIdValue)
-    .maybeSingle(), "payment");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  await rejectLegacyPaymentForModernWork(db, creatorIdValue);
-  if (!current.data.execution_saved_at) {
-    throw new CreatorError("Execution must be saved before Payment details", 409);
-  }
-  if (!current.data.execution_contract_path) {
-    throw new CreatorError("Execution contract must be saved before Payment details", 409);
-  }
-  assertLegacyAdRightsInvoiceUploadsAllowed(current.data, Object.keys(uploads), actorId, adRightsRowsFromInput(value));
-  const prepared = prepareAdRightsInvoices(value, current.data, uploads);
-  const adRights = prepared.amounts;
-  const payment = normalizeCreatorPayment({
-    ...value,
-    contract_date: current.data.execution_date || value.contract_date || current.data.payment_contract_date,
-    invoice_path: value.invoice_path || current.data.payment_invoice_path
-  });
-  if (adRights.provided) payment.payment_ad_rights = adRights.value;
-  if (prepared.invoices !== undefined) payment.payment_ad_rights_invoices = prepared.invoices;
-  let update = db.from("influencers").update(payment).eq("id", creatorIdValue);
-  if (adRights.provided || prepared.invoices !== undefined) {
-    // Exact JSONB equality, not containment: ordering and removals matter.
-    for (const column of ["payment_ad_rights", "payment_ad_rights_invoices", "payment_ad_rights_approval"]) {
-      const baseline = current.data[column] ?? null;
-      update = baseline === null ? update.is(column, null)
-        : update.eq(column, column === "payment_ad_rights" ? baseline : JSON.stringify(baseline));
-    }
-  }
-  outcome.cleanupSafe = false;
-  const result = checkDb(await update
-    .select("id, execution_contract_path, execution_remaining, payment_contract_date, payment_terms, payment_unpaid_date, payment_invoice_path, payment_ad_rights, payment_ad_rights_invoices, payment_ad_rights_approval")
-    .maybeSingle(), "payment");
-  if (!result.data) {
-    outcome.cleanupSafe = true; // A successful zero-row CAS did not attach any uploads.
-    throw new CreatorError("AD Rights changed; reload Payment before saving", 409);
-  }
-  if (adRights.provided && (result.data.payment_ad_rights ?? null) !== adRights.value) {
-    throw new CreatorError("Payment was saved, but the AD Rights value was not persisted", 500);
-  }
-  if (prepared.invoices !== undefined && !isDeepStrictEqual(result.data.payment_ad_rights_invoices, prepared.invoices)) {
-    throw new CreatorError("Payment save returned unexpected AD Rights metadata; reload before retrying", 500);
-  }
-  return result.data;
-}
-
-async function updateCreatorAdRights(db, id, value, uploads = {}, outcome = {}, actorId = null) {
-  outcome.cleanupSafe = true;
-  const creatorIdValue = creatorId(id);
-  const current = checkDb(await db.from("influencers")
-    .select("id, assigned_team_member_id, payment_ad_rights, payment_ad_rights_invoices, payment_ad_rights_approval")
-    .eq("id", creatorIdValue).maybeSingle(), "payment");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-
-  const baseline = objectInput(paymentJson(value.ad_rights_baseline, "AD Rights baseline"), "AD Rights baseline");
-  if (!Object.hasOwn(baseline, "approvals") || !isDeepStrictEqual(baseline.approvals ?? [], current.data.payment_ad_rights_approval ?? [])) {
-    throw new CreatorError("AD Rights approval state changed; reload before saving", 409);
-  }
-  const prepared = prepareAdRightsInvoices(value, current.data, uploads);
-  if (!prepared.amounts.provided || prepared.invoices === undefined) throw new CreatorError("AD Rights entries were not provided");
-  assertLegacyAdRightsInvoiceUploadsAllowed(current.data, Object.keys(uploads), actorId, adRightsRowsFromInput(value));
-
-  let update = db.from("influencers").update({
-    payment_ad_rights: prepared.amounts.value,
-    payment_ad_rights_invoices: prepared.invoices
-  }).eq("id", creatorIdValue);
-  update = current.data.payment_ad_rights == null
-    ? update.is("payment_ad_rights", null)
-    : update.eq("payment_ad_rights", current.data.payment_ad_rights);
-  update = current.data.payment_ad_rights_invoices == null
-    ? update.is("payment_ad_rights_invoices", null)
-    : update.eq("payment_ad_rights_invoices", JSON.stringify(current.data.payment_ad_rights_invoices));
-  update = current.data.payment_ad_rights_approval == null
-    ? update.is("payment_ad_rights_approval", null)
-    : update.eq("payment_ad_rights_approval", JSON.stringify(current.data.payment_ad_rights_approval));
-
-  outcome.cleanupSafe = false;
-  const result = checkDb(await update
-    .select("id, payment_ad_rights, payment_ad_rights_invoices, payment_ad_rights_approval")
-    .maybeSingle(), "payment");
-  if (!result.data) {
-    outcome.cleanupSafe = true;
-    throw new CreatorError("AD Rights changed; reload before saving", 409);
-  }
-  if ((result.data.payment_ad_rights ?? null) !== prepared.amounts.value ||
-      !isDeepStrictEqual(result.data.payment_ad_rights_invoices, prepared.invoices)) {
-    throw new CreatorError("AD Rights were saved with unexpected values; reload before retrying", 500);
-  }
-  return result.data;
-}
-
-async function getCreatorAdRightsInvoice(db, id, entryId) {
-  if (typeof entryId !== "string" || !UUID.test(entryId)) throw new CreatorError("Invalid AD Rights entry id");
-  const creator = await getLegacyCreatorSnapshot(db, creatorId(id), "payment document");
-  const invoice = creator.payment_ad_rights_invoices?.find(row => row.entry_id?.toLowerCase() === entryId.toLowerCase());
-  if (!invoice?.invoice_path) throw new CreatorError("AD Rights invoice not found", 404);
-  const resolved = await resolveCreatorDocumentStorage(db, "creator-ad-rights-invoices", invoice.invoice_path, "AD Rights invoice");
-  return { ...invoice, ...resolved, path: resolved.storage_path };
-}
-
-async function deleteCreatorAdRightsInvoice(db, id, entryId, actorId, actorRole = null) {
-  if (actorRole !== "ADMIN") throw new CreatorError("Only the Founder can delete AD Rights invoices", 403);
-  if (typeof entryId !== "string" || !UUID.test(entryId)) throw new CreatorError("Invalid AD Rights entry id");
-  const creatorIdValue = creatorId(id);
-  const current = checkDb(await db.from("influencers")
-    .select("id, payment_ad_rights_invoices, payment_ad_rights_approval")
-    .eq("id", creatorIdValue).maybeSingle(), "payment");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  const invoices = Array.isArray(current.data.payment_ad_rights_invoices) ? current.data.payment_ad_rights_invoices : [];
-  const entry = invoices.find(row => row.entry_id?.toLowerCase() === entryId.toLowerCase());
-  if (!entry?.invoice_path) throw new CreatorError("AD Rights invoice not found", 404);
-  const approvals = Array.isArray(current.data.payment_ad_rights_approval) ? current.data.payment_ad_rights_approval : [];
-  const approval = approvals.find(row => row.entry_id?.toLowerCase() === entryId.toLowerCase());
-  if (approval?.status === "approved") throw new CreatorError("Founder-approved AD Rights invoice sets are immutable", 409);
-  const at = new Date().toISOString();
-  const updatedInvoices = invoices.map(row => row.entry_id?.toLowerCase() === entryId.toLowerCase()
-    ? {
-        ...row,
-        invoice_path: null,
-        file_name: null,
-        content_type: null,
-        invoice_deletion_history: [...(Array.isArray(row.invoice_deletion_history) ? row.invoice_deletion_history : []), {
-          invoice_path: row.invoice_path,
-          file_name: row.file_name || null,
-          content_type: row.content_type || null,
-          deleted_at: at,
-          deleted_by: actorId || null
-        }]
-      }
-    : row);
-  let update = db.from("influencers").update({ payment_ad_rights_invoices: updatedInvoices }).eq("id", creatorIdValue);
-  update = current.data.payment_ad_rights_invoices == null
-    ? update.is("payment_ad_rights_invoices", null)
-    : update.eq("payment_ad_rights_invoices", JSON.stringify(current.data.payment_ad_rights_invoices));
-  update = current.data.payment_ad_rights_approval == null
-    ? update.is("payment_ad_rights_approval", null)
-    : update.eq("payment_ad_rights_approval", JSON.stringify(current.data.payment_ad_rights_approval));
-  const saved = checkDb(await update.select("id").maybeSingle(), "payment");
-  if (!saved.data) throw new CreatorError("AD Rights changed or was approved; reload before deleting the invoice", 409);
-  return {
-    storage_path: entry.invoice_path,
-    storage_bucket: "creator-ad-rights-invoices",
-    file_name: entry.file_name || null,
-    deleted_at: at,
-    deleted_by: actorId || null
-  };
-}
-
-async function requestAdRightsApproval(db, id, value, actorId) {
-  const creatorIdValue = creatorId(id);
-  const input = objectInput(value, "AD Rights approval request");
-  if (typeof input.entry_id !== "string" || !UUID.test(input.entry_id)) throw new CreatorError("Invalid AD Rights row");
-  const rate = exactDecimal(input.rate, "AD Rights rate", 10, 9999999999.99);
-  const months = exactInteger(input.months, "Number of Months");
-  if (rate === null || months === null || BigInt(months) < 1n) throw new CreatorError("Enter a valid rate and number of months");
-  const current = checkDb(await db.from("influencers").select("id, payment_ad_rights, payment_ad_rights_invoices, payment_ad_rights_approval").eq("id", creatorIdValue).maybeSingle(), "payment");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  const entries = Array.isArray(current.data.payment_ad_rights_approval) ? current.data.payment_ad_rights_approval : [];
-  const entryId = input.entry_id.toLowerCase();
-  const prior = entries.find(item => item.entry_id?.toLowerCase() === entryId);
-  if (prior?.status === "approved") throw new CreatorError("Founder-approved AD Rights values are locked", 409);
-  if (prior?.status === "pending") throw new CreatorError("This AD Rights row is already awaiting Founder approval", 409);
-  const rateCents = moneyCents(rate, "AD Rights rate");
-  const savedEntry = (current.data.payment_ad_rights_invoices || []).find(item => item.entry_id?.toLowerCase() === entryId);
-  if (!savedEntry || moneyCents(savedEntry.rate, "AD Rights rate") !== rateCents || String(savedEntry.months) !== String(months)) {
-    throw new CreatorError("Save this AD Rights row before requesting Founder approval", 409);
-  }
-  const approval = { entry_id: entryId, rate: formatMoneyString(rateCents), months, total: formatMoneyString(rateCents * BigInt(months)), status: "pending", requested_at: new Date().toISOString(), requested_by: actorId || null, decided_at: null, decided_by: null };
-  const next = [...entries.filter(item => item.entry_id?.toLowerCase() !== entryId), approval];
-  let update = db.from("influencers").update({ payment_ad_rights_approval: next }).eq("id", creatorIdValue);
-  update = current.data.payment_ad_rights == null ? update.is("payment_ad_rights", null) : update.eq("payment_ad_rights", current.data.payment_ad_rights);
-  update = current.data.payment_ad_rights_invoices == null ? update.is("payment_ad_rights_invoices", null) : update.eq("payment_ad_rights_invoices", JSON.stringify(current.data.payment_ad_rights_invoices));
-  update = current.data.payment_ad_rights_approval == null
-    ? update.is("payment_ad_rights_approval", null)
-    : update.eq("payment_ad_rights_approval", JSON.stringify(current.data.payment_ad_rights_approval));
-  const saved = checkDb(await update
-    .select("id, payment_ad_rights_approval").maybeSingle(), "payment");
-  if (!saved.data) throw new CreatorError("Could not save AD Rights approval request", 500);
-  return saved.data;
-}
-
-async function listAdRightsApprovals(db) {
-  const result = checkDb(await db.from("creator_legacy_latest_source_snapshot")
-    .select("source_id, event_kind, source_row")
-    .eq("source_table", "influencers"), "payment");
-  const creators = (result.data || [])
-    .filter(snapshot => snapshot?.event_kind !== "deleted" && snapshot?.source_row)
-    .map((snapshot, inputIndex) => ({
-      id: snapshot.source_id,
-      name: snapshot.source_row.name,
-      execution_link: snapshot.source_row.execution_link,
-      payment_ad_rights_approval: snapshot.source_row.payment_ad_rights_approval,
-      created_at: snapshot.source_row.created_at,
-      inputIndex,
-      createdAtMicros: timestampEpochMicros(snapshot.source_row.created_at)
-    }))
-    .sort((left, right) => {
-      if (left.createdAtMicros === null || right.createdAtMicros === null) {
-        if (left.createdAtMicros === right.createdAtMicros) return left.inputIndex - right.inputIndex;
-        return left.createdAtMicros === null ? -1 : 1; // PostgreSQL DESC defaults to NULLS FIRST.
-      }
-      if (left.createdAtMicros === right.createdAtMicros) return left.inputIndex - right.inputIndex;
-      return left.createdAtMicros > right.createdAtMicros ? -1 : 1;
-    });
-  return creators.flatMap(creator => (creator.payment_ad_rights_approval || [])
-    .filter(entry => entry.status === "pending").map(entry => ({ ...entry, creator_id: creator.id, creator_name: creator.name, execution_link: creator.execution_link || null })));
-}
-
-async function decideAdRightsApproval(db, id, value, actorId) {
-  const creatorIdValue = creatorId(id);
-  const input = objectInput(value, "AD Rights decision");
-  if (!UUID.test(String(input.entry_id || "")) || !["approve", "reject"].includes(input.action)) throw new CreatorError("Invalid AD Rights decision");
-  const current = checkDb(await db.from("influencers").select("id, payment_ad_rights_approval").eq("id", creatorIdValue).maybeSingle(), "payment");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  const entries = Array.isArray(current.data.payment_ad_rights_approval) ? current.data.payment_ad_rights_approval : [];
-  const entryId = input.entry_id.toLowerCase();
-  const prior = entries.find(entry => entry.entry_id?.toLowerCase() === entryId);
-  if (!prior || prior.status !== "pending") throw new CreatorError("This AD Rights request is no longer pending", 409);
-  const next = entries.map(entry => entry.entry_id?.toLowerCase() === entryId
-    ? { ...entry, status: input.action === "approve" ? "approved" : "rejected", decided_at: new Date().toISOString(), decided_by: actorId || null }
-    : entry);
-  const saved = checkDb(await db.from("influencers").update({ payment_ad_rights_approval: next }).eq("id", creatorIdValue).eq("payment_ad_rights_approval", JSON.stringify(entries))
-    .select("id, payment_ad_rights_approval").maybeSingle(), "payment");
-  if (!saved.data) throw new CreatorError("Could not save the AD Rights decision", 500);
-  return saved.data;
-}
-
-async function getCreatorPaymentDocumentPath(db, id, documentType) {
-  const creatorIdValue = creatorId(id);
-  const column = documentType === "contract"
-    ? "execution_contract_path"
-    : documentType === "invoice"
-      ? "payment_invoice_path"
-      : null;
-  if (!column) throw new CreatorError("Payment document must be contract or invoice");
-  const creator = await getLegacyCreatorSnapshot(db, creatorIdValue, "payment document");
-  if (!creator[column]) throw new CreatorError("Payment document not found", 404);
-  return resolveCreatorDocumentStorage(db, "GlasafeOPS", creator[column], "payment document");
-}
-
-async function markCreatorPaymentDone(db, id) {
-  const idValue = creatorId(id);
-  await rejectLegacyPaymentForModernWork(db, idValue);
-  const current = checkDb(await db.from("influencers").select("id, execution_saved_at, execution_contract_path, payment_invoice_path, payment_done_at").eq("id", idValue).maybeSingle(), "payment");
-  if (!current.data) throw new CreatorError("Creator not found", 404);
-  if (!current.data.execution_saved_at || !current.data.execution_contract_path || !current.data.payment_invoice_path) throw new CreatorError("Save the Execution details and invoice before marking Payment done", 409);
-  if (current.data.payment_done_at) return current.data;
-  const timestamp = new Date().toISOString();
-  const saved = checkDb(await db.from("influencers").update({ payment_done_at: timestamp }).eq("id", idValue).is("payment_done_at", null).select("id, payment_done_at").maybeSingle(), "payment");
-  if (!saved.data) throw new CreatorError("Payment status changed; reload this work", 409);
-  return saved.data;
-}
-
-async function rejectLegacyPaymentForModernWork(db, legacyId) {
-  const result = await db.from("creator_works").select("id, accepted_offer_id")
-    .eq("legacy_influencer_id", legacyId).maybeSingle();
-  if (result.error && ["42703", "PGRST204", "PGRST205", "42P01"].includes(result.error.code)) return null;
-  const work = checkDb(result, "creatorPayable").data;
-  if (work?.accepted_offer_id) {
-    throw new CreatorError("Use the work's approved installment payable for payment and settlement", 409);
-  }
-  return work;
-}
-
-async function getCreatorExecutionContractPath(db, id) {
-  const creatorIdValue = creatorId(id);
-  const creator = await getLegacyCreatorSnapshot(db, creatorIdValue, "execution contract");
-  if (!creator.execution_contract_path) throw new CreatorError("Execution contract not found", 404);
-  return resolveCreatorDocumentStorage(db, "GlasafeOPS", creator.execution_contract_path, "execution contract");
-}
-
-async function getCreatorApproachCommunicationFilePath(db, id, fileId) {
-  const creatorIdValue = creatorId(id);
-  const requestedFileId = text(fileId, "Communication file id", 80, true);
-  const creator = await getLegacyCreatorSnapshot(db, creatorIdValue, "approach communication file");
-  const file = Array.isArray(creator.approach_communication_files)
-    ? creator.approach_communication_files.find(item => item?.id === requestedFileId)
-    : null;
-  if (!file?.path) throw new CreatorError("Communication file not found", 404);
-  const resolved = await resolveCreatorDocumentStorage(db, file.storage_bucket || "GlasafeOPS", file.path, "approach communication file");
-  return { ...file, ...resolved, path: resolved.storage_path };
-}
-
 async function archiveCreatorProfile(db, profileId, actorId, reason = null) {
   creatorId(profileId);
   const actor = actorId ? creatorId(actorId) : null;
@@ -4418,45 +3198,26 @@ async function transitionCreatorWorkHold(db, workId, action, actorId) {
   return checkDb(result, "transitionCreatorWorkHold").data;
 }
 
-async function deleteCreator(db, id, actorId, reason = null) {
-  creatorId(id);
-  const actor = actorId ? creatorId(actorId) : null;
-  if (!actor) throw new CreatorError("Archiving employee identity is required", 403);
-  const result = await db.rpc("archive_legacy_creator", { p_influencer_id: id, p_actor_id: actor, p_reason: text(reason, "Archive reason", 1000) });
-  if (result.error?.code === "P0002") throw new CreatorError(result.error.message || "Creator profile not found", 404);
-  if (result.error?.code === "42501") throw new CreatorError(result.error.message || "Active employee required", 403);
-  if (["23514", "22023"].includes(result.error?.code)) throw new CreatorError(result.error.message || "Creator profile cannot be archived", 409);
-  return result.data;
-}
+
 
 async function getCreatorMetrics(db) {
-  const result = checkDb(await db.rpc("get_influencer_metrics"), "metrics");
+  const result = checkDb(await db.rpc("get_creator_metrics"), "metrics");
   return result.data;
 }
 
 async function updateCreatorMetrics(db, id, value) {
-  creatorId(id);
+  const profileId = creatorId(id);
   const input = objectInput(value, "Creator metrics");
-  const ads = runningAds(input.ads_running_currently, true);
-  const profileById = checkDb(await db.from("creator_profiles").select("id, merged_into_creator_profile_id")
-    .eq("id", id).maybeSingle(), "metrics").data;
-  const work = profileById ? null : checkDb(await db.from("creator_works").select("creator_profile_id")
-    .eq("legacy_influencer_id", id).maybeSingle(), "metrics").data;
-  if (!profileById && !work?.creator_profile_id) {
-    throw new CreatorError("No normalized work mapping exists for this Creator record", 409);
+  const patch = {};
+  if (Object.hasOwn(input, "ads_running_currently")) {
+    const ads = runningAds(input.ads_running_currently, true);
+    patch.ads_running_currently = Number(ads);
   }
-  const identity = profileById || (work?.creator_profile_id
-    ? checkDb(await db.from("creator_profiles").select("id, merged_into_creator_profile_id")
-      .eq("id", work.creator_profile_id).maybeSingle(), "metrics").data
-    : null);
-  if (!identity) throw new CreatorError("Normalized creator profile not found", 404);
-  const canonicalProfileId = identity.merged_into_creator_profile_id || identity.id;
-  const result = checkDb(await db.from("creator_profiles")
-    .update({ ads_running_currently: Number(ads) })
-    .eq("id", canonicalProfileId)
-    .is("merged_into_creator_profile_id", null)
+  if (!Object.keys(patch).length) throw new CreatorError("No Creator metrics fields were provided");
+  const result = checkDb(await db.from("creator_profiles").update(patch)
+    .eq("id", profileId).is("merged_into_creator_profile_id", null)
     .select("id, ads_running_currently").maybeSingle(), "metrics");
-  if (!result.data) throw new CreatorError("Normalized creator profile not found", 404);
+  if (!result.data) throw new CreatorError("Creator profile not found", 404);
   return result.data;
 }
 
@@ -4484,17 +3245,12 @@ async function acceptedDetailsAvailable() {
   return false;
 }
 
-module.exports = { prepareAdRightsInvoices, assertLegacyAdRightsInvoiceUploadsAllowedForCreator, getCreatorAdRightsInvoice, deleteCreatorAdRightsInvoice, CreatorError, normalizeInstagramUsername, normalizeProfile, normalizeCreatorAccount, normalizeApproach, normalizeApproachCommunicationFiles, normalizeCreatorWorkflowNegotiation, normalizeCreatorExecution, normalizeCreatorPayment, normalizePaymentAdRights, normalizeAcceptedDetails, createCreatorProfile, updateCreatorProfile, updateCreatorProfileRelationshipStatus, mergeCreatorProfiles, archiveCreatorProfile, listCreatorProfiles, getCreatorProfile, listCreatorAccounts, addCreatorAccount, setCreatorPrimaryAccount, createCreatorWork, createCreatorBrief, assignCreatorToWork, reassignCreatorWork, listCreatorWorks, listCreatorWorkDirectory, listCreatorFounderDecisionQueue, listCreatorApprovalRequests, decideCreatorApprovalRequest, submitCreatorOffer, listCreatorOffers, getCreatorWorkPendingPriceApproval, listCreatorPayables, createCreatorPayable, reconcileCreatorAcceptedDeal, getCreatorAcceptedDealReconciliationFilePath, listCreatorRightsPurchases, createCreatorRightsPurchase, addCreatorRightsPurchaseInvoiceFiles, submitCreatorRightsPurchase, getCreatorRightsPurchaseInvoicePath, deleteCreatorRightsPurchaseInvoice, submitCreatorPayable, discardCreatorPayable, addCreatorPayableInvoiceFiles, getCreatorPayableInvoicePath, deleteCreatorPayableInvoice, decideCreatorPayable, markCreatorPayablePaid, decideCreatorWork, respondToCreatorWorkOffer, getCreatorWork, getCreatorWorkHistory, getCreatorWorkApproach, saveCreatorWorkApproach, getCreatorWorkApproachCommunicationFilePath, getCreatorWorkExecution, saveCreatorWorkExecutionDraft, addCreatorWorkExecutionContractFiles, getCreatorWorkExecutionContractPath, confirmCreatorWorkExecution, getCreatorWorkContent, listCreatorWorkFollowups, createCreatorWorkFollowup, transitionCreatorWorkFollowup, listCreatorProfileFollowups, listCreators, listDispatchProducts, getCreator, findCreatorByInstagramUsername, getCreatorHistory, updateCreatorWorkflowNegotiation, confirmCreatorWorkflowNegotiation, rejectCreatorWorkflowNegotiation, rejectCreatorNegotiation, updateCreatorExecution, updateCreatorPayment, updateCreatorAdRights, requestAdRightsApproval, listAdRightsApprovals, decideAdRightsApproval, getCreatorPaymentDocumentPath, getCreatorExecutionContractPath, getCreatorApproachCommunicationFilePath, deleteCreator, getCreatorMetrics, updateCreatorMetrics, acceptedDetailsAvailable,  };
+module.exports = { CreatorError, normalizeInstagramUsername, normalizeProfile, normalizeApproach, normalizeApproachCommunicationFiles, normalizeAcceptedDetails, createCreatorProfile, updateCreatorProfile, updateCreatorProfileRelationshipStatus, mergeCreatorProfiles, archiveCreatorProfile, listCreatorProfiles, getCreatorProfile, getCreatorProfileSpend, createCreatorWork, createCreatorBrief, assignCreatorToWork, reassignCreatorWork, listCreatorWorks, listCreatorWorkDirectory, listCreatorWorkDirectoryPage, listCreatorFounderDecisionQueue, listCreatorApprovalRequests, decideCreatorApprovalRequest, submitCreatorOffer, listCreatorOffers, getCreatorWorkPendingPriceApproval, listCreatorPayables, createCreatorPayable, listCreatorRightsPurchases, createCreatorRightsPurchase, submitCreatorRightsPurchase, submitCreatorPayable, discardCreatorPayable, addCreatorPayableInvoiceFiles, getCreatorPayableInvoicePath, deleteCreatorPayableInvoice, decideCreatorPayable, markCreatorPayablePaid, decideCreatorWork, respondToCreatorWorkOffer, getCreatorWork, getCreatorWorkApproach, saveCreatorWorkApproach, getCreatorWorkApproachCommunicationFilePath, getCreatorWorkExecution, saveCreatorWorkExecutionDraft, ensureCreatorWorkExecutionForContractUpload, saveCreatorWorkExecutionFollowup, addCreatorWorkExecutionContractFiles, getCreatorWorkExecutionContractPath, listCreatorWorkHistoricalDocuments, addCreatorWorkHistoricalDocuments, getCreatorWorkHistoricalDocumentPath, confirmCreatorWorkExecution, listCreatorWorkFollowups, createCreatorWorkFollowup, transitionCreatorWorkFollowup, listCreatorProfileFollowups, listCreators, listDispatchProducts, getCreator, findCreatorByInstagramUsername, getCreatorHistory, getCreatorMetrics, updateCreatorMetrics, acceptedDetailsAvailable,  };
 module.exports.markCreatorWorkUpdatesSeen = markCreatorWorkUpdatesSeen;
 module.exports.countCreatorPendingApprovals = countCreatorPendingApprovals;
-module.exports.markCreatorPaymentDone = markCreatorPaymentDone;
 module.exports.creatorWorkStatus = creatorWorkStatus;
 module.exports.creatorWorkIsClosed = creatorWorkIsClosed;
-module.exports.getCreatorWorkContent = getCreatorWorkContent;
-module.exports.recordCreatorContentUnitEvent = recordCreatorContentUnitEvent;
-module.exports.addCreatorContentPublication = addCreatorContentPublication;
 module.exports.transitionCreatorWorkHold = transitionCreatorWorkHold;
-module.exports.resolveCreatorProfileIdForLegacyInfluencer = resolveCreatorProfileIdForLegacyInfluencer;
 module.exports.assertCreatorPayableInvoiceDraft = assertCreatorPayableInvoiceDraft;
 module.exports.getCreatorWorkPaymentSummary = getCreatorWorkPaymentSummary;
 module.exports.getCreatorWorkAudit = getCreatorWorkAudit;
