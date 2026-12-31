@@ -20,7 +20,6 @@ let employeeRole = "NON_ADMIN";
 let payableSettlementResults = null;
 let payableInvoiceStatus = "draft";
 let modernRightsPurchaseHarness = null;
-let rightsInvoiceHarness = null;
 let founderApprovalQueueHarness = null;
 let creatorOfferResponseHarness = null;
 let creatorSnapshotHarness = null;
@@ -28,16 +27,6 @@ let executionCatalogGuardHarness = null;
 const db = {
   async rpc(name, params) {
     calls.push({ kind: "rpc", name, params });
-    if (rightsInvoiceHarness && name === "submit_creator_rights_purchase") {
-      if (rightsInvoiceHarness.purchaseStatus !== "draft") return { data: null, error: { code: "23514", message: "Purchase is not a draft" } };
-      rightsInvoiceHarness.purchaseStatus = "pending";
-      return { data: { rights_purchase_id: params.p_rights_purchase_id, approval_request_id: "00000000-0000-4000-8000-000000000049", status: "pending" }, error: null };
-    }
-    if (rightsInvoiceHarness && name === "decide_creator_approval_request_v2") {
-      if (rightsInvoiceHarness.purchaseStatus !== "pending") return { data: null, error: { code: "23514", message: "Purchase is not pending" } };
-      rightsInvoiceHarness.purchaseStatus = params.p_action;
-      return { data: { request_id: params.p_request_id, status: params.p_action, decided_by: params.p_actor_id }, error: null };
-    }
     if (name === "decide_creator_approval_request_v2" && founderApprovalQueueHarness) {
       return founderApprovalQueueHarness.decide(params);
     }
@@ -91,62 +80,6 @@ const db = {
       };
       return query;
     }
-    if (rightsInvoiceHarness && table === "creator_rights_purchase_invoice_files") {
-      const filters = {};
-      let mode = "read";
-      let payload = null;
-      const query = {
-        select() { return this; },
-        eq(column, value) { filters[column] = value; return this; },
-        is(column, value) { filters[`is:${column}`] = value; return this; },
-        insert(rows) { mode = "insert"; payload = rows; return this; },
-        update(value) { mode = "update"; payload = value; return this; },
-        async maybeSingle() {
-          if (mode === "update") {
-            rightsInvoiceHarness.mutations.push({ kind: "delete", id: filters.id, actor: payload.deleted_by });
-            if (rightsInvoiceHarness.purchaseStatus === "approved") return { data: null, error: { code: "23514", message: "Approved rights invoice sets cannot be changed" } };
-            const files = rightsInvoiceHarness.files || (rightsInvoiceHarness.file ? [rightsInvoiceHarness.file] : []);
-            rightsInvoiceHarness.files = files;
-            const file = files.find(item => item.id === filters.id);
-            if (!file || file.deleted_at) return { data: null, error: null };
-            Object.assign(file, { deleted_at: payload.deleted_at, deleted_by: payload.deleted_by });
-            return { data: { ...file }, error: null };
-          }
-          const files = rightsInvoiceHarness.files || (rightsInvoiceHarness.file ? [rightsInvoiceHarness.file] : []);
-          rightsInvoiceHarness.files = files;
-          const file = files.find(item => item.id === filters.id && item.rights_purchase_id === rightsInvoiceHarness.purchaseId && !item.deleted_at);
-          return { data: file ? { ...file } : null, error: null };
-        },
-        then(resolve, reject) {
-          if (mode === "insert") {
-            rightsInvoiceHarness.mutations.push({ kind: "upload", rows: payload });
-            if (rightsInvoiceHarness.purchaseStatus === "approved") {
-              return Promise.resolve({ data: null, error: { code: "23514", message: "Approved rights invoice sets cannot be changed" } }).then(resolve, reject);
-            }
-            if (rightsInvoiceHarness.purchaseStatus === "rejected") {
-              return Promise.resolve({ data: null, error: { code: "23514", message: "Rejected rights purchases cannot accept invoices" } }).then(resolve, reject);
-            }
-            const files = rightsInvoiceHarness.files || (rightsInvoiceHarness.file ? [rightsInvoiceHarness.file] : []);
-            rightsInvoiceHarness.files = files;
-            if (files.some(file => !file.deleted_at)) {
-              return Promise.resolve({ data: null, error: { code: "23514", message: "The AD Rights invoice set already exists" } }).then(resolve, reject);
-            }
-            const inserted = payload.map((row, index) => ({ id: "00000000-0000-4000-8000-" + String(43 + files.length + index).padStart(12, "0"), ...row }));
-            files.push(...inserted);
-            if (inserted[0]) rightsInvoiceHarness.file = { ...inserted[0], deleted_at: null };
-            return Promise.resolve({ data: inserted, error: null }).then(resolve, reject);
-          }
-          const files = rightsInvoiceHarness.files || (rightsInvoiceHarness.file ? [rightsInvoiceHarness.file] : []);
-          const data = mode === "read" ? files.filter(file => file.rights_purchase_id === filters.rights_purchase_id && !file.deleted_at) : [];
-          return Promise.resolve({ data, error: null }).then(resolve, reject);
-        }
-      };
-      return query;
-    }
-    if (rightsInvoiceHarness && table === "creator_rights_purchases") return {
-      select() { return this; }, eq(column, value) { assert.equal(column, "id"); assert.equal(value, rightsInvoiceHarness.purchaseId); return this; },
-      async maybeSingle() { return { data: { id: rightsInvoiceHarness.purchaseId, status: rightsInvoiceHarness.purchaseStatus }, error: null }; }
-    };
     if (table === "creator_payable_invoice_files") {
       let mode = "read";
       let payload = [];
@@ -486,7 +419,6 @@ test("modern contract and invoice uploads enforce the D8 20 MiB per-file limit b
       const uploads = [
         { url: `/api/creator-works/${savedId}/execution-contracts`, field: "contracts", name: "oversized-contract.pdf" },
         { url: `/api/creator-payables/${savedId}/invoices`, field: "invoices", name: "oversized-payable.pdf" },
-        { url: `/api/creator-rights-purchases/${savedId}/invoices`, field: "invoices", name: "oversized-rights.pdf" }
       ];
       for (const upload of uploads) {
         const form = new FormData();
@@ -887,115 +819,6 @@ test("AD Rights purchase API rejects invalid rate/duration inputs before writes 
       creatorEditAccess = true;
       creatorStageAccess = true;
       employeeRole = "NON_ADMIN";
-    }
-  });
-});
-
-test("AD Rights invoice batch must be attached before approval and remains frozen after approval", async () => {
-  const purchaseId = "00000000-0000-4000-8000-000000000041";
-  const fileId = "00000000-0000-4000-8000-000000000042";
-  const storagePath = "rights-purchase/aanya/invoice.png";
-  await serve(async base => {
-    const viewHeaders = { Cookie: cookie };
-    const writeHeaders = { Cookie: cookie, Origin: base };
-    rightsInvoiceHarness = {
-      purchaseId, purchaseStatus: "draft", mutations: [],
-      file: { id: fileId, rights_purchase_id: purchaseId, storage_bucket: "creator-private-documents", storage_path: storagePath, file_name: "rights.png", content_type: "image/png" }
-    };
-    calls.length = 0;
-    storageCalls.length = 0;
-    creatorViewAccess = true;
-    creatorEditAccess = false;
-    employeeRole = "NON_ADMIN";
-    try {
-      const invoiceUrl = `${base}/api/creator-rights-purchases/${purchaseId}/invoices/${fileId}`;
-      const viewed = await fetch(invoiceUrl, { headers: viewHeaders });
-      assert.equal(viewed.status, 200);
-      assert.equal((await viewed.json()).data.file_name, "rights.png");
-      assert.ok(storageCalls.some(call => call.action === "sign" && call.path === storagePath));
-
-      const deniedUploadForm = new FormData();
-      deniedUploadForm.append("invoices", new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "denied.png");
-      const deniedUpload = await fetch(`${base}/api/creator-rights-purchases/${purchaseId}/invoices`, {
-        method: "POST", headers: writeHeaders, body: deniedUploadForm
-      });
-      assert.equal(deniedUpload.status, 403);
-      assert.equal(storageCalls.some(call => call.action === "upload"), false);
-
-      employeeRole = "ADMIN";
-      const deleteUrl = `${base}/api/creator-rights-purchases/${purchaseId}/invoices/${fileId}`;
-      const founderDelete = await fetch(deleteUrl, { method: "DELETE", headers: { ...writeHeaders, "Content-Type": "application/json" }, body: JSON.stringify({}) });
-      assert.equal(founderDelete.status, 200);
-      assert.ok(storageCalls.some(call => call.action === "remove" && call.paths.includes(storagePath)));
-
-      creatorEditAccess = true;
-      const submitted = await fetch(`${base}/api/creator-rights-purchases/${purchaseId}/submit`, {
-        method: "POST", headers: writeHeaders, body: JSON.stringify({})
-      });
-      assert.equal(submitted.status, 200);
-      assert.equal((await submitted.json()).data.status, "pending");
-
-      employeeRole = "NON_ADMIN";
-      const uploadForm = new FormData();
-      uploadForm.append("invoices", new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "approved-invoice.png");
-      uploadForm.append("invoices", new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "approved-invoice-second.png");
-      const uploaded = await fetch(`${base}/api/creator-rights-purchases/${purchaseId}/invoices`, {
-        method: "POST", headers: writeHeaders, body: uploadForm
-      });
-      assert.equal(uploaded.status, 201);
-      const uploadedBody = await uploaded.json();
-      assert.equal(uploadedBody.data.length, 1, "identical bytes in one invoice set share one active attachment row");
-      assert.equal(uploadedBody.data[0].file_name, "approved-invoice.png", "the first filename is preserved for the deduplicated attachment");
-      assert.equal(uploadedBody.data[0].storage_bucket, "creator-private-documents");
-      assert.equal(rightsInvoiceHarness.mutations.at(-1).kind, "upload");
-      const uploadedInvoiceId = uploadedBody.data[0].id;
-      const uploadedStoragePath = uploadedBody.data[0].storage_path;
-      assert.ok(storageCalls.some(call => call.action === "upload" && call.bucket === "creator-private-documents" && call.path === uploadedStoragePath));
-
-      const uploadedInvoiceView = await fetch(`${base}/api/creator-rights-purchases/${purchaseId}/invoices/${uploadedInvoiceId}`, { headers: viewHeaders });
-      assert.equal(uploadedInvoiceView.status, 200, JSON.stringify(await uploadedInvoiceView.clone().json()));
-      assert.ok(storageCalls.some(call => call.action === "sign" && call.bucket === "creator-private-documents" && call.path === uploadedStoragePath));
-
-      employeeRole = "ADMIN";
-      const approved = await fetch(`${base}/api/creator-approval-requests/00000000-0000-4000-8000-000000000049/decision`, {
-        method: "PATCH", headers: { ...writeHeaders, "Content-Type": "application/json" }, body: JSON.stringify({ action: "approved" })
-      });
-      const approvalBody = await approved.json();
-      assert.equal(approved.status, 200, JSON.stringify(approvalBody));
-      assert.equal(approvalBody.data.status, "approved");
-      assert.equal(rightsInvoiceHarness.purchaseStatus, "approved");
-
-      const storageRemovalsBefore = storageCalls.filter(call => call.action === "remove").length;
-      const approvedDeleteUrl = `${base}/api/creator-rights-purchases/${purchaseId}/invoices/${uploadedInvoiceId}`;
-      const approvedDelete = await fetch(approvedDeleteUrl, { method: "DELETE", headers: { ...writeHeaders, "Content-Type": "application/json" }, body: JSON.stringify({}) });
-      assert.equal(approvedDelete.status, 409);
-      assert.equal(storageCalls.filter(call => call.action === "remove").length, storageRemovalsBefore);
-
-      employeeRole = "NON_ADMIN";
-      const secondBatchForm = new FormData();
-      secondBatchForm.append("invoices", new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "later-invoice.png");
-      const storageRemovalsBeforeSecondBatch = storageCalls.filter(call => call.action === "remove").length;
-      const secondBatch = await fetch(`${base}/api/creator-rights-purchases/${purchaseId}/invoices`, {
-        method: "POST", headers: writeHeaders, body: secondBatchForm
-      });
-      assert.equal(secondBatch.status, 409);
-      assert.equal((rightsInvoiceHarness.files || []).filter(file => !file.deleted_at).length, 1);
-      assert.equal(storageCalls.filter(call => call.action === "remove").length, storageRemovalsBeforeSecondBatch,
-        "rejected duplicate upload keeps the content-addressed object shared by approved invoice rows");
-
-      rightsInvoiceHarness.purchaseStatus = "rejected";
-      const rejectedUploadForm = new FormData();
-      rejectedUploadForm.append("invoices", new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "rejected-invoice.png");
-      const rejectedUpload = await fetch(`${base}/api/creator-rights-purchases/${purchaseId}/invoices`, {
-        method: "POST", headers: writeHeaders, body: rejectedUploadForm
-      });
-      assert.equal(rejectedUpload.status, 409);
-      assert.ok(storageCalls.some(call => call.action === "remove"));
-    } finally {
-      creatorViewAccess = true;
-      creatorEditAccess = true;
-      employeeRole = "NON_ADMIN";
-      rightsInvoiceHarness = null;
     }
   });
 });

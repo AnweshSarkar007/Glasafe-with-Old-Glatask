@@ -47,6 +47,8 @@ create table if not exists public.gla_tasks (
   assignment_membership_id uuid references public.gla_task_manager_memberships(id),
   category text check (category is null or category in ('E-Commerce','Performance','Socials','Operations','Technology')),
   task_name text not null check (length(trim(task_name)) between 1 and 50),
+  task_description text,
+  additional_links text[] not null default '{}',
   task_link text,
   submission_deadline timestamptz,
   original_deadline_at timestamptz,

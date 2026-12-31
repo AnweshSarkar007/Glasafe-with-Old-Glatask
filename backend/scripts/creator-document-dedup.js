@@ -13,7 +13,7 @@ const TARGET_BUCKET = "creator-private-documents";
 
 function isDeletedOnlyInvoiceReference(reference) {
   const invoiceTypes = [...reference.reference_types].filter(type => type === "creator_payable_invoice_files"
-    || type === "creator_rights_purchase_invoice_files" || type.endsWith("_invoice_files.deleted"));
+    || type.endsWith("_invoice_files.deleted"));
   return invoiceTypes.length > 0 && invoiceTypes.every(type => type.endsWith(".deleted"));
 }
 
@@ -22,14 +22,9 @@ function aliasSourceReference(alias) {
 }
 
 async function findActiveInvoicePathCollisions(db) {
-  const [payables, rights] = await Promise.all([
-    fetchAllCreatorRows(db, "creator_payable_invoice_files", "id,payable_id,storage_bucket,storage_path", ["id"], [{ operator: "is", column: "deleted_at", value: null }]),
-    fetchAllCreatorRows(db, "creator_rights_purchase_invoice_files", "id,rights_purchase_id,storage_bucket,storage_path", ["id"], [{ operator: "is", column: "deleted_at", value: null }])
-  ]);
+  const payables = await fetchAllCreatorRows(db, "creator_payable_invoice_files", "id,payable_id,storage_bucket,storage_path", ["id"], [{ operator: "is", column: "deleted_at", value: null }]);
   const collisions = [];
-  for (const [kind, ownerField, rows] of [
-    ["payable", "payable_id", payables], ["rights_purchase", "rights_purchase_id", rights]
-  ]) {
+  for (const [kind, ownerField, rows] of [["payable", "payable_id", payables]]) {
     const grouped = new Map();
     for (const row of rows) {
       const key = `${row[ownerField]}\0${row.storage_bucket}\0${row.storage_path}`;

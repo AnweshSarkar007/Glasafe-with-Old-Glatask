@@ -15,7 +15,7 @@
     h1 { margin: 0; font-size: 24px; }
     .muted { color: #64748b; font-size: 13px; }
     .page-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-    .users-page { min-width: 0; padding-bottom: 124px !important; }
+    .users-page { min-width: 0; padding-bottom: 32px !important; }
     .users-table-wrap {
       width: 100%;
       min-width: 0;
@@ -27,7 +27,7 @@
     button { border: none; border-radius: 9px; padding: 9px 11px; font-weight: 900; cursor: pointer; background: #0f172a; color: white; }
     button.secondary { background: #e5e7eb; color: #111827; }
     button.danger { background: #991b1b; }
-    table { width: 100%; min-width: 3470px; border-collapse: collapse; table-layout: fixed; }
+    table { width: 100%; min-width: 0; border-collapse: collapse; table-layout: fixed; }
     th, td { padding: 10px 12px; border-bottom: 1px solid #e5edf6; font-size: 12px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
     th { background: #f8fafc; color: #475569; text-transform: uppercase; font-size: 10px; line-height: 1.25; white-space: normal; overflow-wrap: normal; word-break: normal; }
     th:nth-child(1), td:nth-child(1) { width: 145px; }
@@ -72,20 +72,15 @@
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     .error { color: #b91c1c; font-weight: 800; margin-top: 10px; min-height: 18px; }
     .users-bottom-controls {
-      position: fixed;
-      left: var(--app-gutter, 12px);
-      right: var(--app-gutter, 12px);
-      bottom: 0;
-      z-index: 30;
+      position: static;
       display: flex;
       align-items: center;
       gap: 12px;
       padding: 10px 12px;
       background: rgba(255,255,255,.98);
       border: 1px solid #dbe3ee;
-      border-bottom: 0;
-      border-radius: 14px 14px 0 0;
-      box-shadow: 0 -8px 24px rgba(15,23,42,.12);
+      border-radius: 0 0 14px 14px;
+      box-shadow: none;
     }
     .users-horizontal-controls {
       display: grid;
@@ -130,7 +125,7 @@
       tbody td.access-cell { text-align: left; }
       tbody td .actions { min-width: 0; }
       th:nth-child(1), td:nth-child(1) { position: static; box-shadow: none; }
-      .users-bottom-controls { left: 12px; right: 12px; flex-direction: column; align-items: stretch; gap: 8px; }
+      .users-bottom-controls { flex-direction: column; align-items: stretch; gap: 8px; }
       .users-pagination { justify-content: space-between; margin-left: 0; }
       .users-page-summary { overflow: hidden; text-overflow: ellipsis; }
     }
@@ -152,36 +147,37 @@
     }
     body { background: var(--users-bg); color: var(--users-ink); font-family: "Segoe UI", Inter, Arial, sans-serif; }
     .users-page { max-width: 1600px !important; margin: 0 auto; padding: 28px var(--app-gutter) 132px !important; }
-    .users-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 30px 32px; border: 1px solid #d9def7; border-radius: 24px; background: radial-gradient(circle at 92% 10%, rgba(129, 140, 248, .28), transparent 32%), linear-gradient(135deg, #20234f, #4338a8 58%, #6366f1); color: #fff; box-shadow: 0 20px 46px rgba(55, 48, 163, .18); }
-    .users-hero__eyebrow { margin: 0 0 9px; color: #c7d2fe; font-size: 11px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
-    .users-hero h1 { margin: 0 0 8px; color: #fff; font-size: clamp(28px, 3.2vw, 40px); letter-spacing: -.04em; }
-    .users-hero__description { max-width: 650px; margin: 0; color: #e0e7ff; line-height: 1.55; font-size: 14px; }
-    .users-hero__account { min-width: 220px; padding: 13px 15px; border: 1px solid rgba(255,255,255,.25); border-radius: 14px; background: rgba(15,23,42,.22); }
-    .users-hero__account-label { display: block; margin-bottom: 4px; color: #c7d2fe; font-size: 10px; font-weight: 900; letter-spacing: .1em; text-transform: uppercase; }
-    .users-hero__account-value { display: block; color: #fff; font-size: 13px; font-weight: 800; line-height: 1.45; }
-    .users-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 22px 0 16px; }
-    .users-toolbar h2 { margin: 0 0 4px; font-size: 20px; letter-spacing: -.025em; }
+    .users-hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 18px 22px; border: 1px solid var(--users-border); border-radius: 14px; background: #fff; color: var(--users-ink); box-shadow: none; }
+    .users-hero__eyebrow { display: none; }
+    .users-hero h1 { margin: 0; color: var(--users-ink); font-size: 24px; letter-spacing: -.03em; }
+    .users-hero__description { display: none; }
+    .users-hero__account { min-width: 0; padding: 0; border: 0; background: transparent; text-align: right; }
+    .users-hero__account-label { display: block; margin-bottom: 3px; color: var(--users-muted); font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+    .users-hero__account-value { display: block; color: var(--users-ink); font-size: 12px; font-weight: 650; line-height: 1.4; }
+    .users-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 16px 0 12px; }
+    .users-toolbar h2 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
     .users-toolbar p { margin: 0; color: var(--users-muted); font-size: 13px; }
     .users-toolbar .page-actions { margin: 0 !important; }
-    .users-primary-action { min-height: 44px; padding: 11px 17px; border: 0; border-radius: 11px; background: var(--users-accent); box-shadow: 0 7px 16px rgba(79,70,229,.22); }
+    .users-primary-action { min-height: 40px; padding: 9px 14px; border: 0; border-radius: 9px; background: var(--users-accent); box-shadow: none; }
     .users-primary-action:hover { background: var(--users-accent-dark); }
-    .users-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-    .users-summary-card { min-width: 0; padding: 16px 18px; border: 1px solid var(--users-border); border-radius: 15px; background: var(--users-surface); box-shadow: var(--users-shadow); }
-    .users-summary-card__label { display: block; color: var(--users-muted); font-size: 11px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
-    .users-summary-card__value { display: block; margin-top: 6px; color: var(--users-ink); font-size: 25px; font-weight: 900; letter-spacing: -.04em; }
-    .users-summary-card__hint { display: block; margin-top: 3px; color: var(--users-muted); font-size: 11px; }
-    .users-table-card { overflow: hidden; border-radius: var(--users-radius); box-shadow: var(--users-shadow); }
-    .users-table-card__head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 20px; border-bottom: 1px solid var(--users-border); background: var(--users-surface); }
-    .users-table-card__title { margin: 0 0 4px; font-size: 16px; }
-    .users-table-card__hint { margin: 0; color: var(--users-muted); font-size: 12px; }
+    .users-summary-grid { display: flex; align-items: stretch; gap: 6px; margin: 0 0 12px; border-bottom: 1px solid var(--users-border); }
+    .users-summary-card { min-width: 150px; display: inline-flex; align-items: center; gap: 8px; padding: 10px 13px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; box-shadow: none; color: #475569; cursor: pointer; }
+    .users-summary-card[aria-pressed="true"] { border-bottom-color: var(--users-accent); color: var(--users-accent-dark); }
+    .users-summary-card__label { color: inherit; font-size: 13px; font-weight: 650; letter-spacing: 0; text-transform: none; }
+    .users-summary-card__value { margin: 0; color: inherit; font-size: 13px; font-weight: 750; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+    .users-summary-card__hint { display: none; }
+    .users-table-card { overflow: hidden; border-radius: 13px; box-shadow: 0 4px 18px rgba(15,23,42,.045); }
+    .users-table-card__head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; border-bottom: 1px solid var(--users-border); background: var(--users-surface); }
+    .users-table-card__title { margin: 0; font-size: 15px; }
+    .users-table-card__hint, #usersTableLegend { display: none; }
     .users-table-wrap { border: 0; border-radius: 0; box-shadow: none; background: var(--users-surface); }
-    table { min-width: 3470px; }
+    table { min-width: 0; }
     th { background: #f8faff; color: #475569; }
     tbody tr { transition: background-color 120ms ease; }
     .access-chip { background: #eef2ff; color: var(--users-accent-dark); }
     .badge { background: #ecfdf3; color: var(--users-success); }
     .badge.off { background: #fff1f2; color: var(--users-danger); }
-    .users-bottom-controls { border-color: var(--users-border); box-shadow: 0 -10px 28px rgba(15,23,42,.1); }
+    .users-bottom-controls { border-color: var(--users-border); border-top: 0; border-radius: 0 0 13px 13px; box-shadow: none; }
     dialog { border-radius: 20px; box-shadow: 0 28px 80px rgba(15,23,42,.28); }
     dialog form { padding: 0 26px 26px; }
     .users-dialog-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 0 -26px 20px; padding: 22px 26px 16px; border-bottom: 1px solid var(--users-border); background: rgba(255,255,255,.97); }
@@ -201,11 +197,109 @@
       .users-hero__account { min-width: 0; }
       .users-toolbar { align-items: stretch; flex-direction: column; }
       .users-toolbar .page-actions, .users-toolbar .page-actions button { width: 100%; }
-      .users-summary-grid { grid-template-columns: 1fr; }
-      .users-table-card__head { align-items: flex-start; flex-direction: column; }
+      .users-summary-grid { overflow-x: auto; }
+      .users-table-card__head { align-items: center; }
       dialog form { padding-left: 18px; padding-right: 18px; }
       .users-dialog-head { margin-left: -18px; margin-right: -18px; padding-left: 18px; padding-right: 18px; }
       .users-dialog-footer { margin-left: -18px; margin-right: -18px; padding-left: 18px; padding-right: 18px; }
+    }
+
+    .users-directory-toolbar { display: grid; grid-template-columns: minmax(240px, 1.5fr) repeat(3, minmax(145px, .8fr)) 42px; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--users-border); background: #fff; }
+    .users-directory-toolbar input, .users-directory-toolbar select { width: 100%; min-width: 0; min-height: 40px; padding: 8px 11px; border: 1px solid #d6dde8; border-radius: 8px; background: #fff; color: #1f2937; font: inherit; font-size: 13px; }
+    .users-directory-toolbar input:focus, .users-directory-toolbar select:focus { border-color: var(--users-accent); outline: 3px solid rgba(79,70,229,.12); }
+    .users-search-label { min-width: 0; margin: 0; }
+    .users-refresh { min-width: 40px; min-height: 40px; padding: 0; border: 1px solid #d6dde8; background: #fff; color: #334155; font-size: 18px; }
+    .users-view-tabs { display: flex; gap: 4px; padding: 3px; border: 1px solid #e2e8f0; border-radius: 9px; background: #f8fafc; }
+    .users-view-tabs button { min-height: 32px; padding: 6px 11px; border-radius: 7px; background: transparent; color: #475569; font-size: 12px; }
+    .users-view-tabs button[aria-pressed="true"] { background: #fff; color: #312e81; box-shadow: 0 1px 3px rgba(15,23,42,.12); }
+    #usersTable.users-table--directory { width: 100%; min-width: 0; table-layout: fixed; }
+    #usersTable.users-table--directory th, #usersTable.users-table--directory td { padding: 10px 12px; vertical-align: middle; font-size: 13px; }
+    #usersTable.users-table--directory th { position: sticky; top: 0; z-index: 2; padding-top: 9px; padding-bottom: 9px; background: #f8fafc; font-size: 10px; letter-spacing: .04em; }
+    #usersTable.users-table--directory th:nth-child(1), #usersTable.users-table--directory td:nth-child(1) { position: static; width: 31%; background: transparent; box-shadow: none; }
+    #usersTable.users-table--directory th:nth-child(2), #usersTable.users-table--directory td:nth-child(2) { width: 16%; }
+    #usersTable.users-table--directory th:nth-child(3), #usersTable.users-table--directory td:nth-child(3) { width: 10%; }
+    #usersTable.users-table--directory th:nth-child(4), #usersTable.users-table--directory td:nth-child(4) { width: 22%; }
+    #usersTable.users-table--directory th:nth-child(5), #usersTable.users-table--directory td:nth-child(5) { width: 10%; }
+    #usersTable.users-table--directory th:nth-child(6), #usersTable.users-table--directory td:nth-child(6) { width: 11%; }
+    #usersTable.users-table--directory tbody td { height: 61px; }
+    .employee-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .employee-avatar { display: inline-grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border-radius: 50%; background: #ede9fe; color: #5b21b6; font-size: 12px; font-weight: 750; }
+    .employee-identity__text { display: grid; min-width: 0; gap: 3px; }
+    .employee-identity__name { overflow: hidden; color: #18181b; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .employee-identity__email { overflow: hidden; color: #64748b; font-size: 11px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+    .employee-role-badge { display: inline-flex; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 999px; background: #f8fafc; color: #475569; font-size: 11px; font-weight: 650; }
+    .employee-role-badge--admin { border-color: #ddd6fe; background: #f5f3ff; color: #5b21b6; }
+    .employee-access-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+    .employee-access-summary button { min-height: 25px; padding: 3px 7px; border: 1px solid #ddd6fe; border-radius: 999px; background: #f5f3ff; color: #5b21b6; font-size: 10px; font-weight: 650; }
+    .employee-access-summary button:hover { border-color: #a78bfa; background: #ede9fe; }
+    .employee-access-summary .employee-access-more { border-color: #e2e8f0; background: #f8fafc; color: #475569; }
+    .employee-status { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #bbf7d0; border-radius: 999px; background: #f0fdf4; color: #166534; font-size: 11px; font-weight: 650; white-space: nowrap; }
+    .employee-status::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
+    .employee-status--inactive { border-color: #e2e8f0; background: #f8fafc; color: #64748b; }
+    .employee-actions { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+    .employee-actions > .employee-edit-button { min-height: 32px; padding: 6px 9px; border: 1px solid #c7d2fe; border-radius: 7px; background: #eef2ff; color: #3730a3; font-size: 11px; }
+    .employee-actions > .employee-edit-button:hover { background: #e0e7ff; }
+    .employee-actions-menu { position: relative; }
+    .employee-actions-menu > summary { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #e2e8f0; border-radius: 7px; color: #475569; cursor: pointer; font-size: 17px; list-style: none; }
+    .employee-actions-menu > summary::-webkit-details-marker { display: none; }
+    .employee-actions-menu[open] > summary { background: #f8fafc; }
+    .employee-actions-menu__items { position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; display: grid; min-width: 176px; gap: 3px; padding: 5px; border: 1px solid #e2e8f0; border-radius: 9px; background: #fff; box-shadow: 0 12px 30px rgba(15,23,42,.16); }
+    .employee-actions-menu__items button { min-height: 32px; padding: 7px 9px; border-radius: 6px; background: #fff; color: #334155; font-size: 11px; font-weight: 600; text-align: left; }
+    .employee-actions-menu__items button:hover { background: #f8fafc; }
+    .employee-actions-menu__items button.danger-text { color: #b91c1c; }
+    #usersTable.users-table--matrix { min-width: 3160px; table-layout: fixed; }
+    #usersPanel:has(#usersTable.users-table--matrix) { overflow-x: auto; }
+    #usersTable.users-table--matrix th { position: sticky; top: 0; z-index: 2; }
+    #usersTable.users-table--matrix th:first-child, #usersTable.users-table--matrix td:first-child { position: sticky; left: 0; z-index: 3; background: #fff; }
+    #usersTable.users-table--matrix th:first-child { z-index: 4; background: #f8fafc; }
+    .users-bottom-controls { width: 100%; padding: 8px 12px; border-top: 1px solid var(--users-border); border-radius: 0 0 13px 13px; }
+    .users-horizontal-controls[hidden] { display: none; }
+    .employee-editor-dialog { position: fixed; inset: 0 0 0 auto; width: min(660px, 100%); height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid #dbe3ee; border-radius: 0; }
+    .employee-editor-dialog form { display: flex; width: 100%; height: 100%; max-height: none; flex-direction: column; overflow: hidden; padding: 0; }
+    .employee-editor-dialog .users-dialog-head { flex: 0 0 auto; margin: 0; padding: 20px 24px 15px; }
+    .employee-editor-dialog .users-dialog-head h2 { font-size: 21px; }
+    .users-form-tabs { display: flex; flex: 0 0 auto; gap: 5px; padding: 8px 20px 0; border-bottom: 1px solid var(--users-border); }
+    .users-form-tabs button { min-height: 38px; padding: 8px 12px; border-radius: 7px 7px 0 0; background: transparent; color: #64748b; font-size: 12px; }
+    .users-form-tabs button[aria-selected="true"] { border-bottom: 2px solid var(--users-accent); background: #f5f3ff; color: #3730a3; }
+    .employee-editor-dialog .form-grid { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; align-content: start; gap: 10px; overflow-y: auto; padding: 16px 22px; }
+    .employee-editor-dialog .users-form-section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin: 0; padding: 15px; border-radius: 12px; }
+    .employee-editor-dialog .users-form-section[hidden] { display: none; }
+    .employee-editor-dialog .users-form-section h3, .employee-editor-dialog .users-form-section__hint { grid-column: 1 / -1; margin: 0; }
+    .employee-editor-dialog .users-form-section h3 { font-size: 14px; }
+    .employee-editor-dialog .users-form-section__hint { margin-top: -5px; }
+    .employee-editor-dialog .users-form-section label { margin-bottom: 5px; font-size: 11px; font-weight: 650; }
+    .employee-editor-dialog .users-form-section input, .employee-editor-dialog .users-form-section select { min-height: 40px; font: inherit; font-size: 13px; }
+    .employee-editor-dialog .users-dialog-footer { flex: 0 0 auto; margin: 0; padding: 12px 22px; }
+    .employee-editor-dialog .error { padding: 0 22px; }
+    .employee-access-dialog { width: min(520px, calc(100% - 24px)); max-height: min(85dvh, 720px); padding: 0; }
+    .employee-access-dialog__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 18px 20px 13px; border-bottom: 1px solid var(--users-border); }
+    .employee-access-dialog__head h2 { margin: 0 0 4px; font-size: 19px; }
+    .employee-access-dialog__head p { margin: 0; color: var(--users-muted); font-size: 12px; }
+    .employee-access-dialog__content { display: grid; gap: 12px; max-height: 60dvh; overflow-y: auto; padding: 16px 20px; }
+    .employee-access-group { padding-bottom: 11px; border-bottom: 1px solid #f1f5f9; }
+    .employee-access-group h3 { margin: 0 0 8px; color: #64748b; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
+    .employee-access-group__items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+    .employee-access-item { display: flex; align-items: center; gap: 7px; color: #475569; font-size: 12px; }
+    .employee-access-item::before { display: inline-grid; width: 17px; height: 17px; flex: 0 0 17px; place-items: center; border-radius: 50%; background: #f1f5f9; color: #94a3b8; content: "–"; font-weight: 700; }
+    .employee-access-item.is-enabled { color: #166534; font-weight: 600; }
+    .employee-access-item.is-enabled::before { background: #dcfce7; color: #15803d; content: "✓"; }
+    .employee-access-dialog__footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--users-border); }
+    @media (max-width: 1100px) { .users-directory-toolbar { grid-template-columns: minmax(180px, 1fr) repeat(2, minmax(135px, .8fr)) 40px; } .users-directory-toolbar #employeeAccessFilter { grid-column: 2 / 4; } }
+    @media (max-width: 760px) {
+      .users-page { padding: 14px 12px 24px !important; }
+      .users-hero { padding: 14px 16px; }
+      .users-toolbar { margin: 12px 0 8px; }
+      .users-summary-grid { gap: 0; }
+      .users-summary-card { min-width: 0; flex: 1 0 auto; justify-content: center; padding: 9px 10px; }
+      .users-directory-toolbar { grid-template-columns: minmax(0, 1fr) minmax(110px, .8fr); }
+      .users-directory-toolbar .users-search-label, .users-directory-toolbar #employeeAccessFilter { grid-column: 1 / -1; }
+      .users-table-card__head { flex-wrap: wrap; }
+      .employee-editor-dialog { width: 100%; }
+      .employee-editor-dialog .form-grid { padding: 12px; }
+      .employee-editor-dialog .users-form-section { grid-template-columns: 1fr; }
+      .employee-editor-dialog .users-form-section h3, .employee-editor-dialog .users-form-section__hint { grid-column: 1; }
+      .employee-editor-dialog .users-dialog-footer { padding: 10px 12px; }
+      #usersPanel:has(#usersTable.users-table--matrix) { overflow-x: auto; }
     }
   </style>
 </head>
@@ -223,10 +317,10 @@
     <a href="/abc-workspace.html">ABC</a>
     <a href="/cs-workspace.html">CS</a>
     <a href="/report.html">Report</a>
-    <a href="/influencer-followup.html" class="app-nav__influencer-tab" aria-label="Instagram Influencer Follow-up" title="Instagram Influencer Follow-up"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" stroke-width="1.9"></rect><circle cx="12" cy="12" r="4.1" stroke="currentColor" stroke-width="1.9"></circle><circle cx="17.35" cy="6.75" r="1.15" fill="currentColor"></circle></svg></a>
+    <a href="/influencer-followup.html" class="app-nav__influencer-tab" aria-label="Creator Follow Ups" title="Creator Follow Ups">Creator Follow Ups</a>
+    <a href="/glatask.html">GlaTask</a>
     <a href="/founder-dashboard.html" class="founder-link" style="display:none;">Founder Dashboard</a>
     <a href="/users.html" class="users-link">Users</a>
-    <a href="/glatask.html">GlaTask</a>
   </nav>
   <div class="app-nav__account">
     <a href="#" class="btn ghost logout-link" id="logoutBtn">Logout</a>
@@ -256,28 +350,34 @@
     </div>
   </section>
 
-  <section class="users-summary-grid" aria-label="Employee summary">
-    <article class="users-summary-card"><span class="users-summary-card__label">Total employees</span><strong class="users-summary-card__value" id="usersTotalCount">0</strong><span class="users-summary-card__hint">Accounts in the directory</span></article>
-    <article class="users-summary-card"><span class="users-summary-card__label">Active</span><strong class="users-summary-card__value" id="usersActiveCount">0</strong><span class="users-summary-card__hint">Can sign in and work</span></article>
-    <article class="users-summary-card"><span class="users-summary-card__label">Inactive</span><strong class="users-summary-card__value" id="usersInactiveCount">0</strong><span class="users-summary-card__hint">Access currently disabled</span></article>
+  <section class="users-summary-grid" role="tablist" aria-label="Filter employees by account status">
+    <button type="button" class="users-summary-card" data-user-status="all" role="tab" aria-selected="true" aria-pressed="true"><span class="users-summary-card__label">All employees</span><strong class="users-summary-card__value" id="usersTotalCount">0</strong></button>
+    <button type="button" class="users-summary-card" data-user-status="active" role="tab" aria-selected="false" aria-pressed="false"><span class="users-summary-card__label">Active</span><strong class="users-summary-card__value" id="usersActiveCount">0</strong></button>
+    <button type="button" class="users-summary-card" data-user-status="inactive" role="tab" aria-selected="false" aria-pressed="false"><span class="users-summary-card__label">Inactive</span><strong class="users-summary-card__value" id="usersInactiveCount">0</strong></button>
   </section>
 
   <section class="panel users-table-card" aria-labelledby="usersTableTitle">
     <div class="users-table-card__head">
-      <div><h2 class="users-table-card__title" id="usersTableTitle">All employees</h2><p class="users-table-card__hint">Use the bottom controls to move through the wide access matrix.</p></div>
-      <span class="muted" id="usersTableLegend">Access badges show enabled areas.</span>
+      <div><h2 class="users-table-card__title" id="usersTableTitle">Employees</h2><p class="users-table-card__hint">Find an employee and review their access.</p></div>
+      <div class="users-view-tabs" role="group" aria-label="Employee view"><button type="button" id="usersDirectoryView" aria-pressed="true">Directory</button><button type="button" id="usersMatrixView" aria-pressed="false">Access matrix</button></div>
+    </div>
+    <div class="users-directory-toolbar" aria-label="Search and filter employees">
+      <label class="users-search-label"><span class="sr-only">Search employees by name or email</span><input id="employeeSearch" type="search" placeholder="Search name or email" autocomplete="off"></label>
+      <select id="employeeRoleFilter" aria-label="Filter employees by role"><option value="all">All roles</option><option value="ADMIN">Admin</option><option value="NON_ADMIN">Member</option></select>
+      <select id="employeeDesignationFilter" aria-label="Filter employees by designation"><option value="all">All designations</option></select>
+      <select id="employeeAccessFilter" aria-label="Filter employees by access"><option value="all">Any access</option><option value="workspace">Workspace access</option><option value="reports">Report access</option><option value="creator">Creator access</option><option value="admin">Admin permissions</option><option value="none">No additional access</option></select>
+      <button type="button" class="secondary users-refresh" id="usersRefreshBtn" aria-label="Refresh employee list" title="Refresh employee list">↻</button>
     </div>
     <div class="users-table-wrap loading-shell" id="usersPanel">
-    <table>
-      <thead>
+    <table id="usersTable">
+      <thead id="usersTableHead">
         <tr>
-        <th>Employee Name</th><th>Email</th><th>Designation</th><th>Role</th><th>COD Tags</th><th>COD C2P Tags</th><th>ABC Tags</th><th>CS Tags</th><th class="upload-portal-column">Upload Portal</th><th>Workspace Access</th><th>Report Access</th><th>User Management</th><th>Delete Remarks</th><th>Team Performance</th><th>Founder Dashboard</th><th>Instagram Creator View</th><th>Instagram Creator Edit</th><th>Status</th><th>Last Login</th><th>Actions</th>
+          <th>Employee</th><th>Designation</th><th>Role</th><th>Access</th><th>Status</th><th>Actions</th>
         </tr>
       </thead>
       <tbody id="employeeRows"></tbody>
     </table>
     </div>
-  </section>
   <div class="users-bottom-controls" id="usersControls">
     <div class="users-horizontal-controls" id="usersHorizontalControls" hidden>
       <button type="button" class="secondary" id="usersScrollLeft" aria-label="Scroll employee table left">←</button>
@@ -292,28 +392,35 @@
       <button type="button" id="employeeNext" disabled>Next</button>
     </div>
   </div>
+  </section>
 </main>
 
-  <dialog id="employeeDialog">
+  <dialog id="employeeDialog" class="employee-editor-dialog">
     <form method="dialog" id="employeeForm">
-      <div class="users-dialog-head"><div><h2 id="dialogTitle">Create Employee</h2><p>Set identity, role, workspace access, and workflow permissions.</p></div><button type="button" class="secondary" aria-label="Close employee dialog" onclick="employeeDialog.close()">×</button></div>
+      <div class="users-dialog-head"><div><h2 id="dialogTitle">Create Employee</h2><p>Profile, permissions, and report routing.</p></div><button type="button" class="secondary" aria-label="Close employee dialog" onclick="employeeDialog.close()">×</button></div>
       <input type="hidden" id="employeeId">
+      <div class="users-form-tabs" role="tablist" aria-label="Employee settings">
+        <button type="button" role="tab" data-user-form-tab="profile" aria-selected="true">Profile</button>
+        <button type="button" role="tab" data-user-form-tab="permissions" aria-selected="false">Permissions</button>
+        <button type="button" role="tab" data-user-form-tab="tags" aria-selected="false">Report tags</button>
+      </div>
       <div class="form-grid">
-        <div class="users-form-section full"><h3>Employee details</h3><p class="users-form-section__hint">Basic identity, login, and role information.</p>
+        <div class="users-form-section full" data-user-form-section="profile"><h3>Employee details</h3>
         <div><label>Employee Name</label><input id="employeeName" required></div>
         <div><label>Email</label><input id="employeeEmail" type="email" required></div>
         <div class="password-field"><label>Password</label><input id="employeePassword" type="password"></div>
         <div class="password-field"><label>Confirm Password</label><input id="confirmPassword" type="password"></div>
         <div><label>Designation</label><input id="designation"></div>
         <div><label>Role</label><select id="userRole"><option value="ADMIN">ADMIN</option><option value="NON_ADMIN">Non-Admin</option></select></div>
+        <div><label>Account status</label><select id="isActive"><option value="true">Active</option><option value="false">Inactive</option></select></div>
         </div>
-        <div class="users-form-section full"><h3>Report tags</h3><p class="users-form-section__hint">Use comma-separated tags to route employees into the relevant reports.</p>
+        <div class="users-form-section full" data-user-form-section="tags"><h3>Report tags</h3><p class="users-form-section__hint">Comma-separated tags route employees into the relevant reports.</p>
         <div><label>COD Report Tags (max 5)</label><input id="codReportTags" placeholder="COD_SaptarshiD, COD_ArjoD"></div>
         <div><label>ABC Report Tags (max 5)</label><input id="abcReportTags" placeholder="ABC_SwetaT, ABC_ArpanG"></div>
         <div><label>COD C2P Tags (max 5)</label><input id="codC2pTags" placeholder="COD_SaptarshiD_C2P"></div>
         <div><label>CS Tags (max 5)</label><input id="csTags" placeholder="CS_AgentName"></div>
         </div>
-        <div class="users-form-section full"><h3>Workspace access</h3><p class="users-form-section__hint">These permissions control the operational workspaces available to the employee.</p>
+        <div class="users-form-section full" data-user-form-section="permissions"><h3>Workspace access</h3><p class="users-form-section__hint">Choose the workspaces this employee can open.</p>
         <div><label>Upload Portal Access</label><select id="uploadAccess"><option value="true">Yes</option><option value="false">No</option></select></div>
         <div><label>NDR/OFD/RTO Workspace Access</label><select id="ndrOfdRtoAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>OPS Workspace Access</label><select id="opsWorkspaceAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
@@ -321,22 +428,21 @@
         <div><label>ABC Workspace Access</label><select id="abcWorkspaceAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>CS Workspace Access</label><select id="csWorkspaceAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         </div>
-        <div class="users-form-section full"><h3>Report access</h3><p class="users-form-section__hint">Control which operational and performance reports the employee can open.</p>
+        <div class="users-form-section full" data-user-form-section="permissions"><h3>Report access</h3>
         <div><label>COD Report Access</label><select id="codReportAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>ABC Report Access</label><select id="abcReportAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>OPS Report Access</label><select id="opsReportAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>OFD/NDR/RTO Report Access</label><select id="ofdNdrRtoReportAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         </div>
-        <div class="users-form-section full"><h3>Administration</h3><p class="users-form-section__hint">Admin-level controls are automatically handled when the role is set to ADMIN.</p>
+        <div class="users-form-section full" data-user-form-section="permissions"><h3>Administration</h3><p class="users-form-section__hint">Admin role grants full access automatically.</p>
         <div><label>User Management Access</label><select id="userManagementAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>Remark Delete Access</label><select id="remarkDeleteAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>Team Performance Access</label><select id="teamPerformanceAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>Founder Dashboard Access</label><select id="founderDashboardAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         </div>
-        <div class="users-form-section full"><h3>Instagram Creator permissions</h3><p class="users-form-section__hint">View access is read-only. Edit access allows Creator workflow changes. Admins have Founder access.</p>
+        <div class="users-form-section full" data-user-form-section="permissions"><h3>Creator Follow Ups</h3><p class="users-form-section__hint">View access is read-only. Edit access allows creator workflow changes. Admins have Founder access.</p>
         <div><label>Instagram Creator View Access</label><select id="instagramCreatorViewAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
         <div><label>Instagram Creator Edit Access</label><select id="instagramCreatorEditAccess"><option value="false">No</option><option value="true">Yes</option></select></div>
-        <div><label>Active</label><select id="isActive"><option value="true">Yes</option><option value="false">No</option></select></div>
         </div>
       </div>
       <div class="error" id="formError"></div>
@@ -345,6 +451,12 @@
         <button type="submit">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="employeeAccessDialog" class="employee-access-dialog" aria-labelledby="employeeAccessTitle">
+    <div class="employee-access-dialog__head"><div><h2 id="employeeAccessTitle">Employee access</h2><p id="employeeAccessSubtitle"></p></div><button type="button" class="secondary" aria-label="Close employee access" onclick="employeeAccessDialog.close()">×</button></div>
+    <div id="employeeAccessContent" class="employee-access-dialog__content"></div>
+    <div class="employee-access-dialog__footer"><button type="button" class="secondary" onclick="employeeAccessDialog.close()">Close</button><button type="button" id="employeeAccessEditBtn">Edit permissions</button></div>
   </dialog>
 
   <dialog id="passwordDialog">
@@ -378,11 +490,21 @@
     const employeePageSummary = document.getElementById("employeePageSummary");
     const employeePrevious = document.getElementById("employeePrevious");
     const employeeNext = document.getElementById("employeeNext");
+    const usersTable = document.getElementById("usersTable");
+    const usersTableHead = document.getElementById("usersTableHead");
+    const employeeSearch = document.getElementById("employeeSearch");
+    const employeeRoleFilter = document.getElementById("employeeRoleFilter");
+    const employeeDesignationFilter = document.getElementById("employeeDesignationFilter");
+    const employeeAccessFilter = document.getElementById("employeeAccessFilter");
+    const employeeAccessDialog = document.getElementById("employeeAccessDialog");
     const usersTotalCount = document.getElementById("usersTotalCount");
     const usersActiveCount = document.getElementById("usersActiveCount");
     const usersInactiveCount = document.getElementById("usersInactiveCount");
     const EMPLOYEES_PER_PAGE = 10;
     let employeePage = 1;
+    let employeeStatusFilter = "all";
+    let employeeViewMode = "directory";
+    let accessDialogEmployeeId = null;
 
     const escapeHtml = window.WorkspaceUtils.escapeHtml;
     const api = (url, options = {}) => window.PremiumUX.apiJson(url, options);
@@ -395,11 +517,55 @@
     }
     const workspacePairs = [["ndr_ofd_rto_access","NDR/OFD/RTO"],["ops_workspace_access","OPS"],["cod_workspace_access","COD"],["abc_workspace_access","ABC"],["cs_workspace_access","CS"]];
     const reportPairs = [["cod_report_access","COD"],["abc_report_access","ABC"],["ops_report_access","OPS"],["ofd_ndr_rto_report_access","OFD/NDR/RTO"]];
+    const creatorPairs = [["instagram_creator_view_access","Creator view"],["instagram_creator_edit_access","Creator edit"]];
+    const adminPairs = [["user_management_access","User management"],["remark_delete_access","Delete remarks"],["team_performance_access","Team performance"],["founder_dashboard_access","Founder dashboard"]];
+    function permissionEnabled(employee, key) {
+      if (employee.user_role === "ADMIN") return true;
+      if (key === "instagram_creator_view_access" || key === "instagram_creator_edit_access") return Boolean(employee[key] !== undefined ? employee[key] : employee.instagram_creator_access);
+      return Boolean(employee[key]);
+    }
+    function employeeAccessGroups(employee) {
+      return [
+        ["Workspaces", [["upload_portal_access", "Upload portal"], ...workspacePairs]],
+        ["Reports", reportPairs],
+        ["Creator Follow Ups", creatorPairs],
+        ["Administration", adminPairs]
+      ];
+    }
+    function employeeAccessSummary(employee) {
+      if (employee.user_role === "ADMIN") return `<div class="employee-access-summary"><button type="button" class="employee-role-badge employee-role-badge--admin" onclick="openAccess('${escapeHtml(employee.id)}')">Full access</button></div>`;
+      const enabled = employeeAccessGroups(employee).flatMap(([, pairs]) => pairs.filter(([key]) => permissionEnabled(employee, key)).map(([, label]) => label));
+      if (!enabled.length) return `<div class="employee-access-summary"><button type="button" class="employee-access-more" onclick="openAccess('${escapeHtml(employee.id)}')">No additional access</button></div>`;
+      const visible = enabled.slice(0, 2).map(label => `<button type="button" onclick="openAccess('${escapeHtml(employee.id)}')">${escapeHtml(label)}</button>`).join("");
+      const more = enabled.length > 2 ? `<button type="button" class="employee-access-more" onclick="openAccess('${escapeHtml(employee.id)}')">+${enabled.length - 2}</button>` : "";
+      return `<div class="employee-access-summary">${visible}${more}</div>`;
+    }
     function accessSummary(e, pairs) {
       const on = pairs.filter(([key]) => e[key]).map(([, label]) => `<span class="access-chip">${escapeHtml(label)}</span>`);
       return on.length ? `<div class="access-list">${on.join("")}</div>` : '<span class="muted">None</span>';
     }
-    function employeePageCount() { return Math.max(1, Math.ceil(employees.length / EMPLOYEES_PER_PAGE)); }
+    function employeeRowsMatchingFilters() {
+      const query = employeeSearch.value.trim().toLocaleLowerCase();
+      return employees.filter(employee => {
+        if (employeeStatusFilter === "active" && !employee.is_active) return false;
+        if (employeeStatusFilter === "inactive" && employee.is_active) return false;
+        if (employeeRoleFilter.value !== "all" && employee.user_role !== employeeRoleFilter.value) return false;
+        if (employeeDesignationFilter.value !== "all" && (employee.designation || "Unspecified") !== employeeDesignationFilter.value) return false;
+        if (query && ![employee.employee_name, employee.email].some(value => String(value || "").toLocaleLowerCase().includes(query))) return false;
+        const accessKind = employeeAccessFilter.value;
+        const workspace = employee.user_role === "ADMIN" || employee.upload_portal_access || employee.ndr_ofd_rto_access || employee.ops_workspace_access || employee.cod_workspace_access || employee.abc_workspace_access || employee.cs_workspace_access;
+        const reports = employee.user_role === "ADMIN" || employee.cod_report_access || employee.abc_report_access || employee.ops_report_access || employee.ofd_ndr_rto_report_access;
+        const creator = employee.user_role === "ADMIN" || employee.instagram_creator_view_access || employee.instagram_creator_edit_access || employee.instagram_creator_access;
+        const admin = employee.user_role === "ADMIN" || employee.user_management_access || employee.remark_delete_access || employee.team_performance_access || employee.founder_dashboard_access;
+        if (accessKind === "workspace" && !workspace) return false;
+        if (accessKind === "reports" && !reports) return false;
+        if (accessKind === "creator" && !creator) return false;
+        if (accessKind === "admin" && !admin) return false;
+        if (accessKind === "none" && (workspace || reports || creator || admin)) return false;
+        return true;
+      });
+    }
+    function employeePageCount() { return Math.max(1, Math.ceil(employeeRowsMatchingFilters().length / EMPLOYEES_PER_PAGE)); }
     function updateUsersScrollButtons() {
       const maxScroll = Math.max(0, usersPanel.scrollWidth - usersPanel.clientWidth);
       usersScrollLeft.disabled = usersPanel.scrollLeft <= 1;
@@ -472,38 +638,124 @@
       usersTotalCount.textContent = String(employees.length);
       usersActiveCount.textContent = String(activeCount);
       usersInactiveCount.textContent = String(Math.max(0, employees.length - activeCount));
+      document.querySelectorAll("[data-user-status]").forEach(button => {
+        const selected = button.dataset.userStatus === employeeStatusFilter;
+        button.setAttribute("aria-pressed", String(selected));
+        button.setAttribute("aria-selected", String(selected));
+      });
+      const selectedDesignation = employeeDesignationFilter.value;
+      const designations = [...new Set(employees.map(employee => employee.designation || "Unspecified"))].sort((a, b) => a.localeCompare(b));
+      employeeDesignationFilter.replaceChildren(new Option("All designations", "all"), ...designations.map(value => new Option(value, value)));
+      employeeDesignationFilter.value = designations.includes(selectedDesignation) ? selectedDesignation : "all";
+      employeeViewMode = employeeViewMode === "matrix" ? "matrix" : "directory";
+      document.getElementById("usersDirectoryView").setAttribute("aria-pressed", String(employeeViewMode === "directory"));
+      document.getElementById("usersMatrixView").setAttribute("aria-pressed", String(employeeViewMode === "matrix"));
+      usersTable.className = employeeViewMode === "matrix" ? "users-table--matrix" : "users-table--directory";
+      usersTableHead.innerHTML = employeeViewMode === "matrix"
+        ? `<tr>${labels.map((label, index) => `<th${index === 8 ? ' class="upload-portal-column"' : ""}>${escapeHtml(label)}</th>`).join("")}</tr>`
+        : "<tr><th>Employee</th><th>Designation</th><th>Role</th><th>Access</th><th>Status</th><th>Actions</th></tr>";
       employeePage = Math.max(1, Math.min(employeePage, employeePageCount()));
       const pageStart = (employeePage - 1) * EMPLOYEES_PER_PAGE;
-      const pageEmployees = employees.slice(pageStart, pageStart + EMPLOYEES_PER_PAGE);
-      employeeRows.innerHTML = pageEmployees.map(e => `
-        <tr>
-          <td data-label="${labels[0]}">${escapeHtml(e.employee_name)}</td><td data-label="${labels[1]}">${escapeHtml(e.email)}</td><td data-label="${labels[2]}">${escapeHtml(e.designation || "-")}</td><td data-label="${labels[3]}">${escapeHtml(e.user_role)}</td>
-          <td data-label="${labels[4]}">${formatTags(e.cod_report_tags)}</td><td data-label="${labels[5]}">${formatTags(e.cod_c2p_tags)}</td><td data-label="${labels[6]}">${formatTags(e.abc_report_tags)}</td><td data-label="${labels[7]}">${formatTags(e.cs_tags)}</td>
-          <td class="access-cell upload-portal-column" data-label="${labels[8]}">${boolText(e.upload_portal_access)}</td><td class="access-cell" data-label="${labels[9]}">${accessSummary(e, workspacePairs)}</td><td class="access-cell" data-label="${labels[10]}">${accessSummary(e, reportPairs)}</td>
-          <td class="access-cell" data-label="${labels[11]}">${boolText(e.user_management_access)}</td><td class="access-cell" data-label="${labels[12]}">${boolText(e.remark_delete_access)}</td>
-          <td class="access-cell" data-label="${labels[13]}">${boolText(e.team_performance_access)}</td><td class="access-cell" data-label="${labels[14]}">${boolText(e.founder_dashboard_access)}</td>
-          <td class="access-cell" data-label="${labels[15]}">${boolText(e.instagram_creator_view_access !== undefined ? e.instagram_creator_view_access : e.instagram_creator_access)}</td>
-          <td class="access-cell" data-label="${labels[16]}">${boolText(e.instagram_creator_edit_access !== undefined ? e.instagram_creator_edit_access : e.instagram_creator_access)}</td>
-          <td class="access-cell" data-label="${labels[17]}">${e.is_active ? '<span class="badge">Active</span>' : '<span class="badge off">Inactive</span>'}</td>
-          <td data-label="${labels[18]}">${formatDate(e.last_login_at)}</td>
-          <td data-label="${labels[19]}"><div class="actions">
-            <button class="secondary" onclick="openEdit('${e.id}')">Edit</button>
-            <button class="secondary" onclick="openReset('${e.id}')">Reset Password</button>
-            <button class="${e.is_active ? 'danger' : ''}" onclick="toggleActive('${e.id}', ${!e.is_active})">${e.is_active ? 'Deactivate' : 'Activate'}</button>
-          </div></td>
-        </tr>`).join("");
-      const totalPages = employeePageCount();
-      if (employees.length) {
-        const pageEnd = Math.min(pageStart + pageEmployees.length, employees.length);
-        employeePageSummary.textContent = `Showing ${pageStart + 1}–${pageEnd} of ${employees.length} · Page ${employeePage} of ${totalPages}`;
+      const matchingEmployees = employeeRowsMatchingFilters();
+      const pageEmployees = matchingEmployees.slice(pageStart, pageStart + EMPLOYEES_PER_PAGE);
+      employeeRows.innerHTML = pageEmployees.map(employee => employeeViewMode === "matrix"
+        ? renderEmployeeMatrixRow(employee, labels)
+        : renderEmployeeDirectoryRow(employee)).join("");
+      const totalPages = Math.max(1, Math.ceil(matchingEmployees.length / EMPLOYEES_PER_PAGE));
+      if (matchingEmployees.length) {
+        const pageEnd = Math.min(pageStart + pageEmployees.length, matchingEmployees.length);
+        employeePageSummary.textContent = `Showing ${pageStart + 1}–${pageEnd} of ${matchingEmployees.length} employees · Page ${employeePage} of ${totalPages}`;
       } else {
+        employeeRows.innerHTML = `<tr><td class="users-empty" colspan="${employeeViewMode === "matrix" ? 20 : 6}">No employees match these filters.</td></tr>`;
         employeePageSummary.textContent = "Showing 0 employees · Page 1 of 1";
       }
       employeePrevious.disabled = employeePage <= 1;
       employeeNext.disabled = employeePage >= totalPages;
-      usersPanel.scrollLeft = previousScrollLeft;
+      usersPanel.scrollLeft = employeeViewMode === "matrix" ? previousScrollLeft : 0;
       syncUsersHorizontalControls();
     }
+
+    function renderEmployeeActions(employee) {
+      const id = escapeHtml(employee.id);
+      return `<div class="employee-actions"><button type="button" class="employee-edit-button" onclick="openEdit('${id}')">Edit</button><details class="employee-actions-menu"><summary aria-label="More actions for ${escapeHtml(employee.employee_name)}">⋯</summary><div class="employee-actions-menu__items"><button type="button" onclick="openAccess('${id}')">View access</button><button type="button" onclick="openReset('${id}')">Reset password</button><button type="button" class="danger-text" onclick="confirmEmployeeStatus('${id}', ${!employee.is_active})">${employee.is_active ? "Deactivate" : "Activate"}</button></div></details></div>`;
+    }
+
+    function renderEmployeeDirectoryRow(employee) {
+      const initials = String(employee.employee_name || "?").trim().split(/\s+/).slice(0, 2).map(part => part.charAt(0)).join("").toLocaleUpperCase();
+      const statusClass = employee.is_active ? "" : " employee-status--inactive";
+      return `<tr>
+        <td data-label="Employee"><div class="employee-identity"><span class="employee-avatar" aria-hidden="true">${escapeHtml(initials || "?")}</span><span class="employee-identity__text"><span class="employee-identity__name">${escapeHtml(employee.employee_name || "Unnamed employee")}</span><span class="employee-identity__email">${escapeHtml(employee.email || "No email")}</span></span></div></td>
+        <td data-label="Designation">${escapeHtml(employee.designation || "Unspecified")}</td>
+        <td data-label="Role"><span class="employee-role-badge${employee.user_role === "ADMIN" ? " employee-role-badge--admin" : ""}">${employee.user_role === "ADMIN" ? "Admin" : "Member"}</span></td>
+        <td data-label="Access">${employeeAccessSummary(employee)}</td>
+        <td data-label="Status"><span class="employee-status${statusClass}">${employee.is_active ? "Active" : "Inactive"}</span></td>
+        <td data-label="Actions">${renderEmployeeActions(employee)}</td>
+      </tr>`;
+    }
+
+    function renderEmployeeMatrixRow(employee, labels) {
+      return `<tr>
+        <td data-label="${labels[0]}">${escapeHtml(employee.employee_name)}</td><td data-label="${labels[1]}">${escapeHtml(employee.email)}</td><td data-label="${labels[2]}">${escapeHtml(employee.designation || "-")}</td><td data-label="${labels[3]}">${escapeHtml(employee.user_role)}</td>
+        <td data-label="${labels[4]}">${formatTags(employee.cod_report_tags)}</td><td data-label="${labels[5]}">${formatTags(employee.cod_c2p_tags)}</td><td data-label="${labels[6]}">${formatTags(employee.abc_report_tags)}</td><td data-label="${labels[7]}">${formatTags(employee.cs_tags)}</td>
+        <td class="access-cell upload-portal-column" data-label="${labels[8]}">${boolText(employee.upload_portal_access)}</td><td class="access-cell" data-label="${labels[9]}">${accessSummary(employee, workspacePairs)}</td><td class="access-cell" data-label="${labels[10]}">${accessSummary(employee, reportPairs)}</td>
+        <td class="access-cell" data-label="${labels[11]}">${boolText(employee.user_management_access)}</td><td class="access-cell" data-label="${labels[12]}">${boolText(employee.remark_delete_access)}</td>
+        <td class="access-cell" data-label="${labels[13]}">${boolText(employee.team_performance_access)}</td><td class="access-cell" data-label="${labels[14]}">${boolText(employee.founder_dashboard_access)}</td>
+        <td class="access-cell" data-label="${labels[15]}">${boolText(employee.instagram_creator_view_access !== undefined ? employee.instagram_creator_view_access : employee.instagram_creator_access)}</td>
+        <td class="access-cell" data-label="${labels[16]}">${boolText(employee.instagram_creator_edit_access !== undefined ? employee.instagram_creator_edit_access : employee.instagram_creator_access)}</td>
+        <td data-label="${labels[17]}">${employee.is_active ? '<span class="badge">Active</span>' : '<span class="badge off">Inactive</span>'}</td>
+        <td data-label="${labels[18]}">${formatDate(employee.last_login_at)}</td>
+        <td data-label="${labels[19]}">${renderEmployeeActions(employee)}</td>
+      </tr>`;
+    }
+
+    function setEmployeeFormTab(tab) {
+      document.querySelectorAll("[data-user-form-tab]").forEach(button => button.setAttribute("aria-selected", String(button.dataset.userFormTab === tab)));
+      document.querySelectorAll("[data-user-form-section]").forEach(section => { section.hidden = section.dataset.userFormSection !== tab; });
+    }
+
+    window.confirmEmployeeStatus = (id, nextActive) => {
+      const employee = employees.find(item => String(item.id) === String(id));
+      if (!employee) return;
+      if (!nextActive && !window.confirm(`Deactivate ${employee.employee_name}? They will no longer be able to sign in.`)) return;
+      void window.toggleActive(id, nextActive);
+    };
+
+    window.openAccess = id => {
+      const employee = employees.find(item => String(item.id) === String(id));
+      if (!employee) return;
+      accessDialogEmployeeId = employee.id;
+      document.getElementById("employeeAccessTitle").textContent = `${employee.employee_name || "Employee"} access`;
+      document.getElementById("employeeAccessSubtitle").textContent = `${employee.designation || "Unspecified"} · ${employee.user_role === "ADMIN" ? "Admin" : "Member"}`;
+      document.getElementById("employeeAccessContent").innerHTML = employeeAccessGroups(employee).map(([group, pairs]) => `
+        <section class="employee-access-group"><h3>${escapeHtml(group)}</h3><div class="employee-access-group__items">${pairs.map(([key, label]) => {
+          const enabled = permissionEnabled(employee, key);
+          return `<span class="employee-access-item${enabled ? " is-enabled" : ""}">${escapeHtml(label)}</span>`;
+        }).join("")}</div></section>`).join("") + `
+        <section class="employee-access-group"><h3>Report tags</h3><div class="employee-access-group__items">${[
+          ["COD", employee.cod_report_tags], ["COD C2P", employee.cod_c2p_tags], ["ABC", employee.abc_report_tags], ["CS", employee.cs_tags]
+        ].map(([label, tags]) => `<span class="employee-access-item${Array.isArray(tags) && tags.length ? " is-enabled" : ""}">${escapeHtml(label)}${Array.isArray(tags) && tags.length ? ` · ${escapeHtml(tags.join(", "))}` : " · None"}</span>`).join("")}</div></section>`;
+      employeeAccessDialog.showModal();
+    };
+
+    document.getElementById("employeeAccessEditBtn").addEventListener("click", () => {
+      if (!accessDialogEmployeeId) return;
+      const id = accessDialogEmployeeId;
+      employeeAccessDialog.close();
+      window.openEdit(id);
+      setEmployeeFormTab("permissions");
+    });
+
+    document.querySelectorAll("[data-user-form-tab]").forEach(button => button.addEventListener("click", () => setEmployeeFormTab(button.dataset.userFormTab)));
+    document.querySelectorAll("[data-user-status]").forEach(button => button.addEventListener("click", () => {
+      employeeStatusFilter = button.dataset.userStatus;
+      employeePage = 1;
+      renderEmployees();
+    }));
+    employeeSearch.addEventListener("input", () => { employeePage = 1; renderEmployees(); });
+    [employeeRoleFilter, employeeDesignationFilter, employeeAccessFilter].forEach(select => select.addEventListener("change", () => { employeePage = 1; renderEmployees(); }));
+    document.getElementById("usersDirectoryView").addEventListener("click", () => { employeeViewMode = "directory"; employeePage = 1; renderEmployees(); });
+    document.getElementById("usersMatrixView").addEventListener("click", () => { employeeViewMode = "matrix"; employeePage = 1; renderEmployees(); });
+    document.getElementById("usersRefreshBtn").addEventListener("click", () => { void loadEmployees(); });
 
     function upsertEmployee(row, options = {}) {
       if (options.resetPage) employeePage = 1;
@@ -561,6 +813,7 @@
       formError.textContent = "";
       userRole.dispatchEvent(new Event("change"));
       syncCreatorPermissionUI();
+      setEmployeeFormTab("profile");
       employeeDialog.showModal();
     });
 
@@ -601,6 +854,7 @@
       dialogTitle.textContent = "Edit Employee";
       document.querySelectorAll(".password-field").forEach(el => el.style.display = "none");
       formError.textContent = "";
+      setEmployeeFormTab("profile");
       employeeDialog.showModal();
     };
 
@@ -689,6 +943,7 @@
     PremiumUX.initLogout();
 
     PremiumUX.bindDialog(employeeDialog);
+    PremiumUX.bindDialog(employeeAccessDialog);
     PremiumUX.bindDialog(passwordDialog);
     loadMe().then(loadEmployees).catch(() => location.href = "/login.html");
   </script>

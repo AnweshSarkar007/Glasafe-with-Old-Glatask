@@ -95,7 +95,7 @@ test("phone layout keeps populated task cards and form/filter state across orien
   await expect(page.locator("#taskMenuToggle")).toHaveAttribute("aria-expanded", "false");
   await page.waitForTimeout(250);
   await expect(page.locator("#teamTaskRows tr")).toHaveCount(1);
-  await expect(page.locator("#teamTaskRows td[data-label='Assigned to']")).toHaveText("Responsive Admin");
+  await expect(page.locator("#teamTaskRows td[data-label='Task Assigned to']")).toHaveText("Responsive Admin");
   await expect(page.locator("#teamTaskRows td[data-label='Status']")).toContainText("In progress");
 
   const filters = page.locator("#teamFiltersPanel");

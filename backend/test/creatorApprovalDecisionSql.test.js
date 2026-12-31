@@ -17,8 +17,7 @@ const reasonSyncSql = fs.readFileSync(reasonSyncPath, "utf8");
 const wrapperSql = fs.readFileSync(wrapperPath, "utf8");
 const cutoverSql = fs.readFileSync(cutoverPath, "utf8");
 const coreSource = fs.readFileSync(corePath, "utf8");
-const counterTermsSql = fs.readFileSync(path.join(__dirname, "../sql/creator_v2/085_creator_founder_counter_terms.sql"), "utf8");
-const counterTermsFixSql = fs.readFileSync(path.join(__dirname, "../sql/creator_v2/088_creator_founder_counter_immutable_request.sql"), "utf8");
+const counterTermsFixSql = fs.readFileSync(path.join(__dirname, "../sql/creator_v2/089_immutable_approval_request_counter_terms.sql"), "utf8");
 
 test("legacy Founder price decisions retain bundled totals and synchronize linked work state", () => {
   assert.match(migration, /founder_decision_type = 'founder_offer'[\s\S]*?founder_offer_price = p_counter_content_amount \+ coalesce\(p_counter_ad_rights_amount, 0\)/);
@@ -114,6 +113,10 @@ test("versioned Founder counters persist terms without mutating the immutable re
   assert.match(counterTermsFixSql, /update public\.creator_approval_decisions[\s\S]*?terms_snapshot = v_terms_snapshot/);
   assert.doesNotMatch(counterTermsFixSql, /update public\.creator_approval_requests/i,
     "the immutable request snapshot must remain the originally submitted offer terms");
+  assert.match(counterTermsFixSql, /create or replace function public\.respond_to_creator_offer_v2/);
+  assert.match(counterTermsFixSql, /update public\.creator_offers\s+set pricing_mode = v_pricing_mode, terms_snapshot = terms_snapshot \|\| v_terms_snapshot/);
+  assert.match(counterTermsFixSql, /revoke all on function public\.respond_to_creator_offer_v2[\s\S]*?from public, anon, authenticated/);
+  assert.match(counterTermsFixSql, /grant execute on function public\.respond_to_creator_offer_v2[\s\S]*?to service_role/);
   assert.match(counterTermsFixSql, /set search_path = ''/);
   assert.match(counterTermsFixSql, /revoke all on function public\.decide_creator_approval_request_v2[\s\S]*?from public, anon, authenticated/);
   assert.match(counterTermsFixSql, /grant execute on function public\.decide_creator_approval_request_v2[\s\S]*?to service_role/);

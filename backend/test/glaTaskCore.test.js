@@ -232,6 +232,47 @@ test("Team Tasks uses scoped functional memberships separately from assignment a
   });
 });
 
+test("Team Tasks and Workload page RPCs receive scoped filters and return at most fifteen rows", async () => {
+  const managerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const employeeId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const manager = user(managerId, "MANAGER", ["Performance"]);
+  const employee = user(employeeId);
+  const db = makeSupabase({
+    employee_users: [manager, employee],
+    gla_task_manager_memberships: [{ id: "link", manager_id: managerId, employee_id: employeeId, category: "Performance", team_key: "performance", is_active: true }]
+  });
+  const calls = [];
+  db.rpc = async (name, args) => {
+    calls.push({ name, args });
+    return { data: { data: [{ id: "page-task", can_open_details: false }], page: args.p_page, pageSize: 15, total: 16, totalPages: 2, summary: {}, filter_options: {} }, error: null };
+  };
+
+  const team = await glaTaskCore.teamPage(db, managerId, { category: "Performance", person: employeeId, status: "in_progress" }, 2, manager);
+  assert.equal(team.page, 2);
+  assert.equal(team.pageSize, 15);
+  assert.equal(team.total, 16);
+  assert.equal(team.data.length, 1);
+  assert.equal(team.data[0].task_link_private, true);
+
+  const workload = await glaTaskCore.workloadPage(db, managerId, {
+    employee: employeeId, category: "Performance", status: "in_progress", dateFrom: "2026-12-01", dateTo: "2026-12-30"
+  }, 2, manager);
+  assert.equal(workload.page, 2);
+  assert.equal(workload.pageSize, 15);
+  assert.equal(workload.total, 16);
+  assert.equal(workload.data.length, 1);
+  assert.deepEqual(calls.map(call => call.name), ["gla_task_team_page", "gla_task_workload_page"]);
+  assert.equal(calls[0].args.p_user_id, managerId);
+  assert.equal(calls[0].args.p_page, 2);
+  assert.deepEqual(calls[0].args.p_filters, { category: "Performance", person: employeeId, status: "in_progress" });
+  assert.deepEqual(calls[0].args.p_roster.teamPairs, [
+    { employee_id: employeeId, category: "Performance" }, { employee_id: managerId, category: "Performance" }
+  ]);
+  assert.deepEqual(calls[1].args.p_filters, { employee: employeeId, category: "Performance", status: "in_progress", dateFrom: "2026-12-01", dateTo: "2026-12-30" });
+  assert.equal(calls[1].args.p_page, 2);
+  assert.deepEqual(calls[1].args.p_roster.teamPairs, [{ employee_id: employeeId, category: "Performance" }]);
+});
+
 test("roleless employees are excluded from assignment recipients", async () => {
   const db = makeSupabase({
     employee_users: [user("manager", "MANAGER", ["Performance"]), user("linked-worker", "EMPLOYEE"), user("roleless", null)],
@@ -550,14 +591,14 @@ test("To Approve includes the task giver's reviews and Anshul reviews for every 
   assert.equal(newReviewerRows.find(row => row.id === "delegated-review").latest_submission.id, "delegated-submission");
 });
 
-test("opening the submission dialog stops the running timer", () => {
+test("opening the submission dialog leaves the running timer active", () => {
   const html = fs.readFileSync(path.join(__dirname, "../../frontend/glatask.html"), "utf8");
   const start = html.indexOf("async function openSubmissionDialog(taskId,");
   const end = html.indexOf("document.querySelectorAll(\"[data-my-filter]\")", start);
   const source = html.slice(start, end);
   assert.ok(start >= 0 && end > start);
   assert.doesNotMatch(source, /performAction\(["'](?:pause|resume)["']/);
-  assert.match(source, /performAction\(["']stop_for_submission["']/);
+  assert.doesNotMatch(source, /stop_for_submission/);
   assert.doesNotMatch(html, /id="executionDialogDescription"|Your timer keeps running while you prepare your submission/);
   assert.match(html, /class="proof-section-heading"/);
   assert.match(html, /class="proof-field__meta"/);

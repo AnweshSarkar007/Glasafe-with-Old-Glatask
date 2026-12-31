@@ -157,41 +157,7 @@ where definition ilike '%influencers%'
    or definition ilike '%influencer_followups%'
 order by view_kind, view_name;
 
--- 9. Migration 034 archive guard and its live data precondition.
--- This is a schema-only check; it does not rehearse the trigger transaction.
-select
-  (select max(version::text)
-   from supabase_migrations.schema_migrations
-   where name = 'creator_archive_requires_approved_rights_invoice') as migration_version,
-  (select count(*)::bigint
-   from pg_trigger t
-   join pg_class c on c.oid = t.tgrelid
-   join pg_namespace n on n.oid = c.relnamespace
-   where n.nspname = 'public'
-     and c.relname = 'creator_works'
-     and t.tgname = 'creator_works_archive_approved_rights_invoice_guard'
-     and not t.tgisinternal) as archive_guard_trigger_count,
-  (select count(*)::bigint
-   from pg_proc p
-   join pg_namespace n on n.oid = p.pronamespace
-   where n.nspname = 'public'
-     and p.proname = 'guard_creator_work_archive_approved_rights_invoice') as archive_guard_function_count,
-  has_function_privilege('anon', 'public.guard_creator_work_archive_approved_rights_invoice()', 'EXECUTE') as anon_can_execute_guard,
-  has_function_privilege('authenticated', 'public.guard_creator_work_archive_approved_rights_invoice()', 'EXECUTE') as authenticated_can_execute_guard,
-  has_function_privilege('service_role', 'public.guard_creator_work_archive_approved_rights_invoice()', 'EXECUTE') as service_role_can_execute_guard,
-  (select count(*)::bigint
-   from public.creator_rights_purchases rp
-   where rp.source_kind = 'native' and rp.status = 'approved') as approved_native_rights_purchases,
-  (select count(*)::bigint
-   from public.creator_rights_purchases rp
-   where rp.source_kind = 'native'
-     and rp.status = 'approved'
-     and not exists (
-       select 1 from public.creator_rights_purchase_invoice_files f
-       where f.rights_purchase_id = rp.id and f.deleted_at is null
-     )) as approved_native_purchases_missing_invoice;
-
--- 10. Migrations 035-038 normalized Approach draft/submit routines, stage guards and permissions.
+-- 9. Migrations 035-038 normalized Approach draft/submit routines, stage guards and permissions.
 -- This checks stored function definitions only; it does not run the business transaction.
 select p.proname as function_name,
        (select max(version::text) from supabase_migrations.schema_migrations

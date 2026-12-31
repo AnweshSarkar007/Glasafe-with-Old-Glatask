@@ -18,6 +18,10 @@ test("GlaTask responsive layout keeps phone cards, scrollable workload and close
   assert.match(html, /#teamWorkloadView th:first-child, #teamWorkloadView td:first-child \{ position:sticky; left:0;/);
   assert.match(html, /#taskDetailDialog:not\(\[open\]\) \{\s*display:\s*none;\s*\}/);
   assert.match(html, /<details class="mobile-filter-panel" id="teamFiltersPanel" open>/);
+  assert.match(html, /\.approval-history-scroll \{ min-height:0; overflow-y:auto;/, "To Approve history scrolls independently on small screens");
+  assert.match(html, /\.approval-review-actions \{ position:relative;/, "review actions stay outside the independently scrolling history");
+  assert.match(html, /\.approval-layout \{ display:grid; grid-template-columns:minmax\(260px,1fr\) minmax\(0,1\.85fr\); align-items:stretch;/, "the queue and review panels share a row height without changing their column widths");
+  assert.match(html, /@media \(max-width:720px\)[^\n]*\.approval-detail-panel \{ max-height:calc\(100dvh - 210px\); \}/, "the review panel fits mobile viewports");
 });
 
 test("task notification refresh reads badges without automatically acknowledging My Tasks", async t => {
@@ -184,7 +188,7 @@ test("Start, submission-form stop and Submit reconcile the authoritative task re
         pendingStart = deferredResponse();
         return pendingStart.promise;
       }
-      if (body.action === "stop_for_submission") serverTask.status = "in_progress";
+
       if (body.action === "submit") serverTask.status = "waiting_approval";
       return { data: { ...serverTask } };
     }
@@ -215,7 +219,7 @@ test("Start, submission-form stop and Submit reconcile the authoritative task re
   window.document.querySelector('#taskRows [data-action="open-submit"][data-task-id="timer-task"]').click();
   await new Promise(resolve => window.setTimeout(resolve, 0));
   assert.equal(window.document.getElementById("executionDialog").open, true);
-  assert.equal(serverTask.version, 3, "the submit form uses the version returned by stop_for_submission");
+  assert.equal(serverTask.version, 2, "opening the proof form leaves the task version unchanged");
 
   const proof = window.document.getElementById("proofTextInput");
   proof.value = "Synthetic proof";
@@ -225,10 +229,10 @@ test("Start, submission-form stop and Submit reconcile the authoritative task re
   assert.equal(window.document.getElementById("executionDialog").open, false);
   assert.deepEqual(actionAlerts, []);
   assert.equal(serverTask.status, "waiting_approval");
-  assert.deepEqual(actionVersions, ["start:1", "stop_for_submission:2", "submit:3"]);
+  assert.deepEqual(actionVersions, ["start:1", "submit:2"]);
   const availableStart = window.document.querySelector('#taskRows [data-action="start"][data-task-id="queued-task"]');
   assert.equal(availableStart.disabled, false, "a new task can start after the active task is submitted");
-  assert.equal(calls.filter(row => row.method === "POST" && row.url.endsWith("/actions")).length, 3);
+  assert.equal(calls.filter(row => row.method === "POST" && row.url.endsWith("/actions")).length, 2);
   assert.equal(calls.filter(row => row.url === "/api/glatask/context").length, baselineContextReads, "timer actions do not reload unchanged identity or permissions");
   assert.equal(calls.filter(row => row.url === "/api/glatask/my-tasks").length, baselineTaskReads, "authoritative action responses update the visible list without a follow-up task-list read");
   assert.ok(delayedBackground.length >= 3, "notification and sidebar-cue refreshes continue independently in the background");
@@ -339,6 +343,9 @@ test("Completed Tasks filters are visible to managers and admins, hidden from em
       const request = calls.find(url => url.startsWith("/api/glatask/completed-tasks?"));
       assert.ok(request, "Anshul's Completed Tasks still loads");
       assert.equal(new URLSearchParams(request.split("?")[1]).get("team"), "", "Anshul's hidden team selection never filters the request");
+      await window.__testRefresh();
+      assert.equal(window.document.getElementById("completedTasksView").hidden, false, "Completed Tasks stays selected after a background refresh");
+      assert.equal(window.document.getElementById("toApproveView").hidden, true, "the approval view stays closed until selected");
     }
     const viewIds = { "my-tasks": "myTasksView", "assigned-by-me": "assignedByMeView", "assign-task": "assignTaskView", "to-approve": "toApproveView", "completed-tasks": "completedTasksView", "team-tasks": "teamTasksView", "team-workload": "teamWorkloadView" };
     for (const button of window.document.querySelectorAll(".section-button[data-section]")) {
@@ -369,12 +376,13 @@ test("Completed Tasks loads on open, supports View more and refreshes only for i
   window.setInterval = callback => { intervals.push(callback); return intervals.length; };
   window.clearInterval = () => {};
   const calls = [];
+  let completedRole = "ADMIN";
   window.HTMLElement.prototype.showModal = function () { this.setAttribute("open", ""); };
   window.HTMLElement.prototype.close = function () { this.removeAttribute("open"); };
   const row = (id, number) => ({ id, task_name: `Task ${number}`, task_giver_name: "Admin", assigned_to_name: "Worker", category: "Performance", created_at: "2026-12-20T01:00:00Z", submitted_at: "2026-12-20T02:00:00Z", original_time_needed_minutes: 30, actual_seconds: 1200, productivity_percent: 150 });
   window.PremiumUX = { initLogout() {}, fetchCurrentUser: async () => null, applyNavAccess() {}, apiJson: async url => {
     calls.push(url);
-    if (url === "/api/glatask/context") return { data: { user: { id: "admin", name: "Admin", role: "ADMIN" }, categories: ["Performance"], defaultCategory: null, recipients: [], recipientCategories: {}, recipientRoles: {}, people: [], categoryPeople: { Performance: [] }, approvers: [] } };
+    if (url === "/api/glatask/context") return { data: { user: { id: "admin", name: "Admin", role: completedRole }, categories: ["Performance"], defaultCategory: null, recipients: [], recipientCategories: {}, recipientRoles: {}, people: [], categoryPeople: { Performance: [] }, approvers: [] } };
     if (url === "/api/glatask/my-tasks") return { data: [] };
     if (url.startsWith("/api/glatask/notifications?")) return { data: [], has_more: false, unread_count: 0 };
     if (url === "/api/glatask/tab-cues" || url === "/api/glatask/tab-cues/read") return { data: {} };
@@ -401,6 +409,8 @@ test("Completed Tasks loads on open, supports View more and refreshes only for i
   await settle();
   assert.equal(calls.filter(url => url.startsWith("/api/glatask/completed-tasks?")).length, 1);
   assert.match(window.document.getElementById("completedRows").textContent, /Task 1/, window.document.getElementById("completedStatus").textContent);
+  assert.deepEqual([...window.document.querySelectorAll("#completedHead th")].map(cell => cell.textContent.trim()), ["Task Assigned To", "Task Assigned by", "Task name", "Allocation time and date", "Final submission time and date", "Time needed", "Actual time taken", "Productivity %"]);
+  assert.deepEqual([...window.document.querySelectorAll("#completedRows tr:first-child td")].slice(0, 2).map(cell => [cell.dataset.label, cell.textContent.trim()]), [["Task Assigned To", "Worker"], ["Task Assigned by", "Admin"]]);
   const completedName = window.document.querySelector("#completedRows .completed-detail");
   assert.ok(completedName.classList.contains("task-name-button"), "completed task names reuse the text button styling hook");
   assert.equal(completedName.getAttribute("type"), "button");
@@ -428,6 +438,90 @@ test("Completed Tasks loads on open, supports View more and refreshes only for i
   window.document.getElementById("completedTeam").dispatchEvent(new window.Event("change", { bubbles: true }));
   await settle();
   assert.equal(new URLSearchParams(calls.at(-1).split("?")[1]).get("team"), "content");
+  completedRole = "EMPLOYEE";
+  await window.__testRefresh();
+  assert.deepEqual([...window.document.querySelectorAll("#completedHead th")].map(cell => cell.textContent.trim()), ["Task Assigned by", "Task name", "Allocation time and date", "Final submission time and date", "Time needed", "Actual time taken", "Productivity %"]);
+  assert.deepEqual([...window.document.querySelectorAll("#completedRows tr:first-child td")].slice(0, 1).map(cell => [cell.dataset.label, cell.textContent.trim()]), [["Task Assigned by", "Admin"]]);
+});
+
+test("Team Tasks and Workload fetch one page of 15 at a time and reset applied filters", async t => {
+  const requests = [];
+  const taskPage = page => {
+    requests.push(page);
+    const data = Array.from({ length: page === 1 ? 15 : 1 }, (_, i) => ({
+      id: String((page - 1) * 15 + i + 1), task_name: "Task " + ((page - 1) * 15 + i + 1), status: "not_started",
+      category: "Performance", assigned_to: "worker", assigned_to_name: "Worker", task_giver_name: "Admin", created_at: "2026-12-20T01:00:00Z"
+    }));
+    return { data, page, pageSize: 15, total: 16, totalPages: 2, summary: { pending_tasks: 16 } };
+  };
+  const responses = {};
+  for (const endpoint of ["team-tasks", "workload"]) {
+    for (const page of [1, 2]) responses[`/api/glatask/${endpoint}?page=${page}&pageSize=15`] = () => taskPage(page);
+  }
+  const { dom, window } = await loadSundayPage("ADMIN", "2026-12-21T08:00:00Z", {}, responses);
+  t.after(() => dom.window.close());
+  const byId = id => window.document.getElementById(id);
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  byId("workloadDatePreset").value = "";
+  for (const [section, prefix, apply] of [["team-tasks", "teamTask", "applyTeamFilters"], ["team-workload", "workload", "applyWorkloadFilters"]]) {
+    requests.length = 0;
+    window.document.querySelector(`[data-section="${section}"]`).click();
+    await settle();
+    const rows = byId(prefix + "Rows"), label = byId(prefix + "PageLabel");
+    const previous = byId(prefix + "Previous"), next = byId(prefix + "Next");
+    assert.equal(rows.children.length, 15);
+    if (prefix === "teamTask") {
+      assert.deepEqual([...window.document.querySelectorAll("#teamTasksView thead th")].slice(0, 3).map(cell => cell.textContent.trim()), ["Task Assigned to", "Task Assigned By", "Date & time"]);
+      const firstCells = [...rows.querySelector("tr").cells].slice(0, 3);
+      assert.deepEqual(firstCells.slice(0, 2).map(cell => [cell.textContent.trim(), cell.dataset.label]), [["Worker", "Task Assigned to"], ["Admin", "Task Assigned By"]]);
+      assert.equal(firstCells[2].dataset.label, "Date & time");
+      assert.match(firstCells[2].textContent, /20 Dec 2026/);
+    }
+    assert.equal(label.textContent, "Showing 1–15 of 16 records · Page 1 of 2");
+    assert.equal(previous.disabled, true);
+    next.click();
+    next.click();
+    await settle();
+    assert.deepEqual(requests, [1, 2]);
+    assert.equal(rows.children.length, 1);
+    assert.match(rows.textContent, /Task 16/);
+    if (prefix === "teamTask") assert.deepEqual([...rows.querySelector("tr").cells].slice(0, 3).map(cell => cell.dataset.label), ["Task Assigned to", "Task Assigned By", "Date & time"]);
+    assert.equal(label.textContent, "Showing 16–16 of 16 records · Page 2 of 2");
+    assert.equal(next.disabled, true);
+    if (prefix === "workload") assert.match(byId("workloadSummaryCards").textContent, /Pending tasks16/);
+    previous.click();
+    await settle();
+    assert.equal(rows.children.length, 15);
+    next.click();
+    await settle();
+    byId(apply).click();
+    await settle();
+    assert.deepEqual(requests, [1, 2, 1, 2, 1]);
+    if (prefix === "teamTask") {
+      const firstCells = [...rows.querySelector("tr").cells].slice(0, 3);
+      assert.deepEqual(firstCells.slice(0, 2).map(cell => [cell.textContent.trim(), cell.dataset.label]), [["Worker", "Task Assigned to"], ["Admin", "Task Assigned By"]]);
+      assert.equal(firstCells[2].dataset.label, "Date & time");
+    }
+    assert.equal(label.textContent, "Showing 1–15 of 16 records · Page 1 of 2");
+  }
+});
+
+test("Team Tasks and Workload hide page navigation when the filtered total is fifteen", async t => {
+  const row = { id: "task-1", task_name: "Task one", status: "not_started", category: "Performance", assigned_to_name: "Worker", task_giver_name: "Admin" };
+  const page = { data: [row], page: 1, pageSize: 15, total: 15, totalPages: 1, summary: { pending_tasks: 1 } };
+  const { dom, window } = await loadSundayPage("ADMIN", "2026-12-21T08:00:00Z", {}, {
+    "/api/glatask/team-tasks?page=1&pageSize=15": page,
+    "/api/glatask/workload?page=1&pageSize=15": page
+  });
+  t.after(() => dom.window.close());
+  window.document.getElementById("workloadDatePreset").value = "";
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  for (const [section, prefix] of [["team-tasks", "teamTask"], ["team-workload", "workload"]]) {
+    window.document.querySelector(`[data-section="${section}"]`).click();
+    await settle();
+    assert.equal(window.document.getElementById(prefix + "Previous").hidden, true);
+    assert.equal(window.document.getElementById(prefix + "Next").hidden, true);
+  }
 });
 
 test("latest Team Tasks and Workload filters win delayed responses and failed reads release locks", async t => {
@@ -477,8 +571,10 @@ test("latest Team Tasks and Workload filters win delayed responses and failed re
   window.document.getElementById("workloadDatePreset").value = "today";
   window.document.getElementById("workloadDatePreset").dispatchEvent(new window.Event("change"));
   assert.equal(workload.length, 2);
-  workload[1].resolve({ data: [], summary: {}, total: 0, page: 1, pageSize: 25, totalPages: 1, filter_options: { employees: [{ id: "designer", name: "Designer One" }, { id: "designer-two", name: "Designer Two" }], categories: ["Performance"], givers: [] } });
+  assert.equal(window.document.getElementById("workloadPageLabel").textContent, "Loading…", "the page status uses a normal loading ellipsis while the request is pending");
+  workload[1].resolve({ data: [], summary: {}, total: 0, page: 1, pageSize: 15, totalPages: 1, filter_options: { employees: [{ id: "designer", name: "Designer One" }, { id: "designer-two", name: "Designer Two" }], categories: ["Performance"], givers: [] } });
   await settle();
+  assert.equal(window.document.getElementById("workloadPageLabel").textContent, "No matching tasks", "the loading status clears after the filtered response arrives");
   assert.deepEqual([...window.document.querySelectorAll("#workloadEmployeeFilter option")].map(option => option.textContent), ["All authorised employees", "Designer One", "Designer Two"], "roster options render even when the API returns no tasks");
   workload[0].reject(new Error("Old request failed"));
   await settle();
@@ -488,10 +584,11 @@ test("latest Team Tasks and Workload filters win delayed responses and failed re
   assert.equal(workload.length, 3);
   workload[2].reject(new Error("Current request failed"));
   await settle();
-  assert.match(window.document.getElementById("workloadRows").textContent, /Current request failed/);
-  window.document.getElementById("workloadDatePreset").dispatchEvent(new window.Event("change"));
+  assert.doesNotMatch(window.document.getElementById("workloadRows").textContent, /Current request failed/);
+  assert.equal(window.document.getElementById("workloadRetry").hidden, false, "failed requests preserve rows and expose an explicit retry control");
+  window.document.getElementById("workloadRetry").click();
   assert.equal(workload.length, 4, "failure releases the matching request lock");
-  workload[3].resolve({ data: [], summary: {}, total: 0, page: 1, pageSize: 25, totalPages: 1 });
+  workload[3].resolve({ data: [], summary: {}, total: 0, page: 1, pageSize: 15, totalPages: 1 });
   await settle();
   window.document.getElementById("workloadDatePreset").value = "today";
   window.document.getElementById("workloadDatePreset").dispatchEvent(new window.Event("change"));
@@ -499,16 +596,16 @@ test("latest Team Tasks and Workload filters win delayed responses and failed re
   const refresh = window.__testRefresh();
   await settle();
   assert.equal(workload.length, 6, "post-mutation refresh starts a new request");
-  workload[5].resolve({ data: [], summary: { pending_tasks: 7 }, total: 0, page: 1, pageSize: 25, totalPages: 1 });
+  workload[5].resolve({ data: [], summary: { pending_tasks: 7 }, total: 0, page: 1, pageSize: 15, totalPages: 1 });
   await refresh;
-  workload[4].resolve({ data: [], summary: { pending_tasks: 1 }, total: 0, page: 1, pageSize: 25, totalPages: 1 });
+  workload[4].resolve({ data: [], summary: { pending_tasks: 1 }, total: 0, page: 1, pageSize: 15, totalPages: 1 });
   await settle();
   assert.match(window.document.getElementById("workloadSummaryCards").textContent, /Pending tasks7/);
   for (let index = 0; index < 20; index++) window.document.querySelector(`[data-section="${index % 2 ? "team-tasks" : "team-workload"}"]`).click();
   assert.equal(intervalCount, 1);
   assert.equal(listenerCount, listenersAfterInit);
   for (const item of team.slice(2)) item.resolve({ data: [] });
-  for (const item of workload.slice(4)) item.resolve({ data: [], summary: {}, total: 0, page: 1, pageSize: 25, totalPages: 1 });
+  for (const item of workload.slice(4)) item.resolve({ data: [], summary: {}, total: 0, page: 1, pageSize: 15, totalPages: 1 });
   await settle();
 });
 
@@ -761,7 +858,7 @@ test("Anshul's explicit self-assignment shortcut remains available outside the c
   byId("assignedToToggle").click();
   assert.deepEqual(options(), ["ecom-worker"], "self remains absent from the ordinary category picker");
 
-  byId("taskNameInput").value = "Anshul category self assignment";
+  byId("taskNameInput").value = "Anshul category self assignment"; byId("taskDescriptionInput").value = "Complete the requested work.";
   byId("timeNeededInput").value = "10";
   byId("submissionDeadlineInput").value = "2026-12-23T17:13";
   byId("assignTaskForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
@@ -822,7 +919,7 @@ test("Assign Task restores the manager category and eligible people on first ope
   assert.equal(byId("taskCategoryFixedValue").textContent, "Performance");
   assert.deepEqual(options(), ["worker", "member-a", "member-b"], "first open lists only eligible people under the manager for this category");
 
-  byId("taskNameInput").value = "Reopen category test";
+  byId("taskNameInput").value = "Reopen category test"; byId("taskDescriptionInput").value = "Complete the requested work.";
   byId("timeNeededInput").value = "10";
   byId("submissionDeadlineInput").value = "2026-12-23T17:13";
   byId("assignedToToggle").click();
@@ -909,6 +1006,21 @@ test("Assign Task preview follows current inputs without extra API requests", as
   window.document.getElementById("taskLinkInput").dispatchEvent(new window.Event("input", { bubbles: true }));
   window.document.getElementById("submissionDeadlineInput").value = "2026-12-22T15:30";
   window.document.getElementById("submissionDeadlineInput").dispatchEvent(new window.Event("input", { bubbles: true }));
+  window.document.getElementById("addAdditionalLink").click();
+  const additionalLink = window.document.querySelector("[data-additional-link]");
+  additionalLink.value = "https://example.test/extra";
+  additionalLink.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(window.document.querySelector("#previewAdditionalLinks a").textContent, "Link 1");
+  assert.equal(window.document.querySelector("#previewAdditionalLinks a").href, "https://example.test/extra");
+  window.document.getElementById("addAdditionalLink").click();
+  const secondLink = window.document.querySelectorAll("[data-additional-link]")[1];
+  secondLink.value = "https://example.test/second";
+  secondLink.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.deepEqual([...window.document.querySelectorAll("#previewAdditionalLinks a")].map(link => link.textContent), ["Link 1", "Link 2"]);
+  window.document.querySelector(".additional-link-row button").click();
+  assert.equal(window.document.querySelectorAll("[data-additional-link]").length, 1, "additional links can be removed from the form");
+  assert.equal(window.document.querySelector("#previewAdditionalLinks a").textContent, "Link 1", "remaining links are renumbered after removal");
+  assert.equal(window.document.querySelector("#previewAdditionalLinks a").href, "https://example.test/second");
   assert.equal(window.document.getElementById("previewTaskName").textContent, "Preview task");
   assert.equal(window.document.getElementById("previewTaskLink").textContent, "https://example.test/brief");
   assert.equal(window.document.getElementById("previewTaskDeadline").textContent, "2026-12-22T15:30");
@@ -1121,36 +1233,56 @@ test("Manager To Approve remains visible with an empty state when there are no p
   assert.ok(calls.includes("/api/glatask/approvals"));
 });
 
-test("To Approve shows submission descriptions in the selected review panel without changing task history", async t => {
+test("To Approve renders full history inline, highlights the current version, and omits attachments", async t => {
   const description = "Updated bundle <script>alert(1)</script> & confirmed";
-  const { dom, window } = await loadSundayPage("MANAGER", "2026-12-21T08:00:00.000Z", {}, {
+  const task = (id, taskName, baseVersion) => ({
+    id, task_name: taskName, task_giver_id: "manager", task_giver_name: "Manager", assigned_to: "worker", assigned_to_name: "Subhadeep", approver_id: "manager", approver_name: "Manager", category: "Performance", status: "waiting_approval", task_description: `Details for ${taskName}`, task_link: "https://example.test/task", additional_links: ["https://example.test/brief"], created_at: "2026-12-20T07:00:00.000Z", submission_deadline: "2026-12-22T07:00:00.000Z", original_deadline_at: "2026-12-21T07:00:00.000Z", time_needed_minutes: 30, timer_visible: true, timer_running: false, actual_seconds: 120, sessions: [{ worker_name: "Subhadeep", started_at: "2026-12-20T07:00:00.000Z", ended_at: "2026-12-20T07:02:00.000Z", actual_seconds: 120 }],
+    submissions: [
+      { id: `${id}-v1`, version: baseVersion, submitted_at: "2026-12-20T08:00:00.000Z", proof_text: "Earlier submission", proof_links: ["https://example.test/old-proof"], attachment_url: "https://example.test/old-file", attachment_name: "old-file.txt", decision: "changes_requested", feedback: "Please add labels" },
+      { id: `${id}-v2`, version: baseVersion + 1, submitted_at: "2026-12-21T08:00:00.000Z", proof_text: "Resubmitted work", decision: "changes_requested", feedback: "Please clarify the final result" },
+      { id: `${id}-v3`, version: baseVersion + 2, submitted_at: "2026-12-22T06:00:00.000Z", proof_text: description, proof_links: ["https://example.test/current-proof"], attachment_url: "https://example.test/current-file", attachment_name: "current-file.txt", decision: null }
+    ], events: [{ event_type: "submitted", actor_name: "Subhadeep", created_at: "2026-12-22T06:00:00.000Z" }]
+  });
+  const { dom, window, calls } = await loadSundayPage("MANAGER", "2026-12-21T08:00:00.000Z", {}, {
     "/api/glatask/approvals": { data: [
       { id: "review-with-description", task_name: "Prepare product page", assigned_to_name: "Subhadeep", status: "waiting_approval", submission_deadline: "2026-12-22T07:00:00.000Z", latest_submission: { submitted_at: "2026-12-21T07:00:00.000Z", proof_text: description } },
       { id: "review-without-description", task_name: "Check image crop", assigned_to_name: "Worker", status: "waiting_approval", submission_deadline: "2026-12-22T07:00:00.000Z", latest_submission: { submitted_at: "2026-12-21T07:00:00.000Z", proof_text: "  " } }
     ] },
-    "/api/glatask/tasks/review-with-description": { data: {
-      id: "review-with-description", task_name: "Prepare product page", task_giver_id: "manager", task_giver_name: "Manager", assigned_to: "worker", assigned_to_name: "Subhadeep", approver_id: "manager", approver_name: "Manager", category: "Performance", status: "waiting_approval", created_at: "2026-12-20T07:00:00.000Z", submission_deadline: "2026-12-22T07:00:00.000Z", time_needed_minutes: 30, timer_visible: true, timer_running: false, actual_seconds: 0, sessions: [], submissions: [{ id: "proof", version: 1, proof_text: description, submitted_at: "2026-12-21T07:00:00.000Z", decision: null }], events: []
-    } }
+    "/api/glatask/tasks/review-with-description": { data: task("review-with-description", "Prepare product page", 1) },
+    "/api/glatask/tasks/review-without-description": { data: task("review-without-description", "Check image crop", 4) }
   });
   t.after(() => dom.window.close());
+  await new Promise(resolve => setTimeout(resolve, 0));
   const first = window.document.querySelector('#approvalRows [data-review-select="review-with-description"]');
-  assert.equal(first.querySelector(".approval-queue-item__description"), null, "the compact queue item does not show the description");
-  const detailDescription = window.document.querySelector("#approvalDetail .approval-detail-panel__description");
-  assert.ok(detailDescription, "the selected full review panel shows a description block");
-  assert.equal(detailDescription.querySelector("strong").textContent, "Description");
-  assert.equal(detailDescription.querySelector("p").textContent, description);
-  assert.equal(detailDescription.querySelector("script"), null, "the description is rendered as escaped text");
+  assert.equal(first.getAttribute("aria-pressed"), "true", "the first pending review is selected by default");
+  const panel = window.document.getElementById("approvalDetail");
+  assert.equal(window.document.getElementById("taskDetailDialog").open, false, "review history is rendered directly in the right panel");
+  assert.match(panel.textContent, /Prepare product page/);
+  assert.match(panel.textContent, /Task Description/);
+  assert.match(panel.textContent, /Details for Prepare product page/);
+  assert.match(panel.textContent, /Time sessions/);
+  assert.match(panel.textContent, /Activity history/);
+  assert.match(panel.textContent, /Please add labels/);
+  assert.match(panel.textContent, /Please clarify the final result/);
+  const currentCards = panel.querySelectorAll(".approval-current-version");
+  assert.equal(currentCards.length, 1, "exactly one pending version is highlighted");
+  assert.match(currentCards[0].textContent, /Version 3/);
+  assert.match(currentCards[0].textContent, /Current version/);
+  assert.match(currentCards[0].textContent, /Updated bundle <script>alert\(1\)<\/script> & confirmed/);
+  assert.ok(panel.querySelector('a[href="https://example.test/current-proof"]'), "proof links remain within their version");
+  assert.equal(panel.querySelector('a[href="https://example.test/current-file"]'), null, "current-version file attachments are omitted");
+  assert.equal(panel.querySelector('a[href="https://example.test/old-file"]'), null, "prior-version file attachments are omitted too");
+  assert.doesNotMatch(panel.textContent, /current-file|old-file|Attachment/);
+  assert.ok(panel.querySelector('.approval-review-actions [data-action="request-changes"]'));
+  assert.ok(panel.querySelector('.approval-review-actions [data-action="approve"]'));
+  assert.match(calls.join("\n"), /\/api\/glatask\/tasks\/review-with-description/);
 
   window.document.querySelector('#approvalRows [data-review-select="review-without-description"]').click();
-  assert.equal(window.document.querySelector("#approvalDetail .approval-detail-panel__description"), null, "blank descriptions add no empty block");
-  first.click();
-
-  window.HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute("open", ""); };
-  window.HTMLDialogElement.prototype.close = function close() { this.removeAttribute("open"); };
-  window.document.querySelector('#approvalDetail [data-detail="review-with-description"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(window.document.getElementById("taskDetailDialog").open, true, "View full task history still opens normally");
-  assert.match(window.document.querySelector("#taskDetailContent .submission-card").textContent, /Updated bundle <script>alert\(1\)<\/script> & confirmed/, "full task history keeps the existing submission description");
+  assert.match(panel.textContent, /Check image crop/);
+  assert.equal(panel.querySelectorAll(".approval-current-version").length, 1);
+  assert.match(panel.querySelector(".approval-current-version").textContent, /Version 6/);
+  assert.equal(panel.querySelector('[data-action="approve"]').dataset.taskId, "review-without-description", "the sticky action bar follows the selected task");
 });
 
 test("Managers land on To Approve before My Tasks resolves while other roles keep My Tasks", async t => {
@@ -1282,7 +1414,7 @@ test("Team Workload refreshes live recorded effort and running time every second
         ...(hasEmployeeFilter ? { overall_productivity_percent: 142.5 } : {}),
         recorded_seconds: 60, running_tasks: 1,
         running_timers: [{ actual_seconds: 60, base_seconds: 0, started_at: "2026-12-21T07:59:00.000Z" }]
-      }, total: 2, page: 1, pageSize: 25, totalPages: 1, filter_options: { employees: [{ id: "worker", name: "Worker" }], categories: [], givers: [{ id: "admin", name: "Anshul Choukhany" }, { id: "worker", name: "Subhadeep Chakraborty" }] } };
+      }, total: 2, page: 1, pageSize: 15, totalPages: 1, filter_options: { employees: [{ id: "worker", name: "Worker" }], categories: [], givers: [{ id: "admin", name: "Anshul Choukhany" }, { id: "worker", name: "Subhadeep Chakraborty" }] } };
       }
       throw new Error(`Unexpected API request: ${url}`);
     }
@@ -1293,7 +1425,7 @@ test("Team Workload refreshes live recorded effort and running time every second
   await new Promise(resolve => setTimeout(resolve, 0));
   window.document.querySelector('[data-section="team-workload"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual([...window.document.querySelectorAll("#teamWorkloadView thead th")].map(cell => cell.textContent.trim()), ["Assigned to", "Assigned by", "Task", "Category", "Status", "Deadline", "Estimate", "Actual effort", "Efficiency"]);
+  assert.deepEqual([...window.document.querySelectorAll("#teamWorkloadView thead th")].map(cell => cell.textContent.trim()), ["Task Assigned to", "Task Assigned By", "Task", "Category", "Status", "Deadline", "Estimate", "Actual effort", "Efficiency"]);
   assert.equal(window.document.getElementById("workloadEffortComparison"), null, "the separate Effort comparison panel is removed");
   assert.doesNotMatch(window.document.getElementById("workloadSummaryCards").textContent, /Estimated time|Recorded effort/);
   assert.match(window.document.getElementById("workloadSummaryCards").textContent, /Currently running tasks1/);
@@ -1682,12 +1814,13 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
     } },
     "/api/glatask/my-tasks": { data: myTasks },
     "/api/glatask/assigned-by-me": { data: assigned },
-    "/api/glatask/team-tasks": { data: [teamTask,
+    "/api/glatask/team-tasks?page=1&pageSize=15": { data: [teamTask,
       { ...teamTask, id: "content-task", task_name: "content-task", assigned_to: "giver", assigned_to_name: "Giver" }
     ] },
-    "/api/glatask/team-tasks?category=Performance": { data: [teamTask] },
-    "/api/glatask/team-tasks?person=worker&giver=giver&status=completed": { data: [teamTask] },
-    "/api/glatask/team-tasks?person=worker&giver=giver&status=cancelled": { data: [] },
+    "/api/glatask/team-tasks?page=1&pageSize=15&assignees=worker%2Csecond%2Ceditor": { data: [teamTask] },
+    "/api/glatask/team-tasks?page=1&pageSize=15&assignees=giver": { data: [{ ...teamTask, id: "content-task", task_name: "content-task", assigned_to: "giver" }] },
+    "/api/glatask/team-tasks?page=1&pageSize=15&person=worker&giver=giver&status=completed": { data: [teamTask] },
+    "/api/glatask/team-tasks?page=1&pageSize=15&person=worker&giver=giver&status=cancelled": { data: [] },
     "/api/glatask/tasks/in-progress": { data: {
       ...ownTask("in-progress", "waiting_approval", deadline("2026-12-21")), assigned_to: "manager", assigned_to_name: "Manager",
       approver_id: "reviewer", approver_name: "Reviewer", task_link: "https://example.test/brief", timer_visible: false, timer_running: false,
@@ -1707,7 +1840,11 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
       id: "delegated-review", task_name: "Delegated review task", assigned_to_name: "Worker",
       submitted_at: "2026-12-21T11:00:00.000Z", submission_deadline: deadline("2026-12-21"),
       latest_submission: { submitted_at: "2026-12-21T11:00:00.000Z", execution_link: "https://proof.example/review" }
-    }] }
+    }] },
+    "/api/glatask/tasks/delegated-review": { data: {
+      id: "delegated-review", task_name: "Delegated review task", task_giver_id: "manager", task_giver_name: "Manager", assigned_to: "worker", assigned_to_name: "Worker", approver_id: "manager", approver_name: "Manager", category: "Performance", status: "waiting_approval", submission_deadline: deadline("2026-12-21"), time_needed_minutes: 20, timer_visible: false, sessions: [],
+      submissions: [{ version: 1, submitted_at: "2026-12-21T11:00:00.000Z", proof_text: "Review this work", proof_links: ["https://proof.example/review"], decision: null }], events: []
+    } }
   };
   const taskActionRequests = [];
   let failFirstSubmission = true;
@@ -1721,10 +1858,6 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
         const body = JSON.parse(options.body || "{}");
         const taskId = decodeURIComponent(actionMatch[1]);
         taskActionRequests.push({ id: taskId, ...body });
-        if (body.action === "stop_for_submission") {
-          const stoppedTask = myTasks.find(task => task.id === taskId);
-          if (stoppedTask) { stoppedTask.timer_running = false; stoppedTask.version = (stoppedTask.version || 1) + 1; }
-        }
         if (body.action === "submit") {
           if (failFirstSubmission) { failFirstSubmission = false; throw new Error("Temporary submission failure"); }
           const submittedTask = myTasks.find(task => task.id === taskId);
@@ -1773,15 +1906,15 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
   assert.equal(window.document.querySelector('#taskRows [data-action="open-submit"][data-task-id="in-progress"]').textContent, "Submit for approval");
   window.document.querySelector('#taskRows [data-action="open-submit"][data-task-id="in-progress"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual(taskActionRequests.map(row => row.action), ["stop_for_submission"]);
+  assert.deepEqual(taskActionRequests.map(row => row.action), []);
   assert.equal(window.document.getElementById("executionDialog").open, true);
-  assert.equal(myTasks.find(task => task.id === "in-progress").timer_running, false);
+  assert.equal(myTasks.find(task => task.id === "in-progress").timer_running, true);
   window.document.getElementById("cancelExecutionSubmit").click();
   assert.equal(window.document.getElementById("executionDialog").open, false);
-  assert.deepEqual(taskActionRequests.map(row => row.action), ["stop_for_submission"], "cancelling proof entry does not restart the stopped timer");
+  assert.deepEqual(taskActionRequests.map(row => row.action), [], "cancelling proof entry leaves the timer running without an action request");
   window.document.querySelector('#taskRows [data-action="open-submit"][data-task-id="in-progress"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual(taskActionRequests.map(row => row.action), ["stop_for_submission", "stop_for_submission"], "reopening proof entry repeats the idempotent stop check without restarting work");
+  assert.deepEqual(taskActionRequests.map(row => row.action), [], "reopening proof entry leaves the timer running");
   const proofSubmit = window.document.getElementById("executionSubmitButton");
   assert.equal(proofSubmit.disabled, true, "blank proof keeps Submit disabled");
   window.document.getElementById("proofTextInput").value = "x".repeat(80);
@@ -1805,17 +1938,30 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
   window.document.getElementById("proofLinksInput").value = "javascript:alert(1)";
   window.document.getElementById("executionForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.match(window.document.getElementById("executionError").textContent, /Choose one proof format/);
+  assert.match(window.document.getElementById("executionError").textContent, /valid HTTP or HTTPS links/);
   assert.equal(window.document.getElementById("executionDialog").open, true);
-  assert.deepEqual(taskActionRequests.map(row => row.action), ["stop_for_submission", "stop_for_submission"], "invalid proof does not undo the timer stop performed on form open");
-  assert.equal(myTasks.find(task => task.id === "in-progress").timer_running, false);
+  assert.deepEqual(taskActionRequests.map(row => row.action), [], "invalid proof does not send a timer action");
+  assert.equal(myTasks.find(task => task.id === "in-progress").timer_running, true);
+  window.document.getElementById("proofLinksInput").value = "https://files.example/proof";
+  window.document.getElementById("proofTextInput").value = "Description plus link";
+  window.document.getElementById("proofLinksInput").dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(proofSubmit.disabled, false, "description and links can be provided together");
+  const proofFile = new window.File(["work"], "evidence.csv", { type: "text/csv" });
+  Object.defineProperty(window.document.getElementById("proofFileInput"), "files", { configurable: true, value: [proofFile] });
+  window.document.getElementById("proofFileInput").dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal(proofSubmit.disabled, false, "description, links and file can be provided together");
+  window.document.getElementById("proofTextInput").value = "";
+  window.document.getElementById("proofFileInput").value = "";
+  Object.defineProperty(window.document.getElementById("proofFileInput"), "files", { configurable: true, value: [] });
+  window.document.getElementById("proofLinksInput").dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(proofSubmit.disabled, false, "links alone remain valid");
   window.document.getElementById("proofLinksInput").value = "";
   window.document.getElementById("proofTextInput").value = "draft kept after cancel";
   window.document.getElementById("proofTextInput").dispatchEvent(new window.Event("input", { bubbles: true }));
   const cancelledDraftRequestId = window.document.getElementById("executionDialog").dataset.requestId;
   window.document.getElementById("cancelExecutionSubmit").click();
   assert.equal(window.document.getElementById("proofTextInput").value, "draft kept after cancel");
-  assert.equal(myTasks.find(task => task.id === "in-progress").timer_running, false, "cancelling leaves the timer stopped");
+  assert.equal(myTasks.find(task => task.id === "in-progress").timer_running, true, "cancelling leaves the timer running");
   window.document.querySelector('#taskRows [data-action="open-submit"][data-task-id="in-progress"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(window.document.getElementById("proofTextInput").value, "draft kept after cancel", "reopening the same task restores its cancelled draft");
@@ -1906,7 +2052,7 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
     assert.equal(window.document.getElementById("teamPersonFilter").options.length, 0, `${designation} has no dropdown options`);
     assert.equal(window.document.getElementById("teamPersonFixed").hidden, false);
     assert.equal(window.document.getElementById("teamPersonFixed").textContent, expected);
-    assert.ok(calls.includes(`/api/glatask/team-tasks?person=${personId}`), `${designation} requests only its manager's tasks`);
+    assert.ok(calls.includes(`/api/glatask/team-tasks?page=1&pageSize=15&person=${personId}`), `${designation} requests only its manager's tasks`);
   }
   window.document.querySelector('#teamCategoryFilters [data-designation="DESIGN"]').click();
   assert.equal(window.document.getElementById("teamPersonFilter").hidden, false, "regular designation tabs restore the Person dropdown");
@@ -1917,7 +2063,7 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
   window.document.getElementById("teamStatusFilter").value = "completed";
   window.document.getElementById("applyTeamFilters").click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.ok(calls.includes("/api/glatask/team-tasks?person=worker&giver=giver&status=completed"), "designation selection uses all categories and preserves lower filters");
+  assert.ok(calls.includes("/api/glatask/team-tasks?page=1&pageSize=15&person=worker&giver=giver&status=completed"), "designation selection uses all categories and preserves lower filters");
   assert.match(window.document.getElementById("teamTaskRows").textContent, /team-match/);
   window.document.getElementById("teamStatusFilter").value = "cancelled";
   window.document.getElementById("applyTeamFilters").click();
@@ -1925,7 +2071,7 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
   assert.match(window.document.getElementById("teamTaskRows").querySelector(".empty").textContent, /No .* tasks match these filters/);
   window.document.getElementById("clearTeamFilters").click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.ok(calls.includes("/api/glatask/team-tasks"));
+  assert.ok(calls.includes("/api/glatask/team-tasks?page=1&pageSize=15"));
   assert.equal(window.document.getElementById("teamStatusFilter").value, "");
   assert.equal(window.document.getElementById("teamPersonFilter").value, "");
   assert.equal(window.document.getElementById("teamGiverFilter").value, "");
@@ -1934,7 +2080,8 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
   failTeamTasks = true;
   window.document.getElementById("applyTeamFilters").click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(window.document.getElementById("teamTaskRows").querySelector(".error").textContent, "Team load failed");
+  assert.doesNotMatch(window.document.getElementById("teamTaskRows").textContent, /Team load failed/, "a failed page request keeps the previous page visible");
+  assert.equal(window.document.getElementById("teamTaskRetry").hidden, false, "the failed request can be retried");
   failTeamTasks = false;
   window.document.querySelector('[data-section="my-tasks"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -1946,14 +2093,14 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
   assert.equal(window.document.getElementById("executionSubmitButton").disabled, false);
   window.document.getElementById("executionSubmitButton").click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual(taskActionRequests.map(row => row.action), ["stop_for_submission", "stop_for_submission", "stop_for_submission", "stop_for_submission", "submit"]);
+  assert.deepEqual(taskActionRequests.map(row => row.action), ["submit"]);
   assert.equal(window.document.getElementById("executionDialog").open, true, "failed submission keeps the proof dialog open");
   assert.equal(window.document.getElementById("proofTextInput").value, "proof text", "failed submission preserves entered proof");
-  assert.equal(myTasks.find(task => task.id === "in-progress").timer_running, false, "failed proof save does not restart the timer");
+  assert.equal(myTasks.find(task => task.id === "in-progress").timer_running, true, "failed proof save leaves the timer running");
   const failedSubmissionRequest = taskActionRequests[0];
   window.document.getElementById("executionSubmitButton").click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual(taskActionRequests.map(row => row.action), ["stop_for_submission", "stop_for_submission", "stop_for_submission", "stop_for_submission", "submit", "submit"]);
+  assert.deepEqual(taskActionRequests.map(row => row.action), ["submit", "submit"]);
   assert.equal(taskActionRequests[1].request_id, failedSubmissionRequest.request_id, "submission retry reuses its request ID");
   assert.equal(taskActionRequests[1].proof_text, failedSubmissionRequest.proof_text, "submission retry reuses the preserved proof");
   assert.equal(window.document.getElementById("pageStatus").textContent, "Task submitted successfully. Waiting for approval from Reviewer.");
@@ -1977,16 +2124,18 @@ test("My Tasks and Assigned by Me render status tabs and hide reassignment after
   await new Promise(resolve => setTimeout(resolve, 0));
   submitTaskAction(window, { comment:"Please review the attached proof" });
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual(taskActionRequests.map(row => row.action), ["stop_for_submission", "stop_for_submission", "stop_for_submission", "stop_for_submission", "submit", "submit", "comment"]);
+  assert.deepEqual(taskActionRequests.map(row => row.action), ["submit", "submit", "comment"]);
   assert.equal(taskActionRequests.at(-1).comment, "Please review the attached proof");
 
   window.document.querySelector('[data-section="to-approve"]').click();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.ok(calls.includes("/api/glatask/approvals"));
   assert.match(window.document.getElementById("approvalRows").textContent, /Delegated review task/);
+  await new Promise(resolve => setTimeout(resolve, 0));
   assert.ok(window.document.querySelector('#approvalDetail [data-action="approve"][data-task-id="delegated-review"]'));
   assert.ok(window.document.querySelector('#approvalRows [data-review-select="delegated-review"][aria-pressed="true"]'));
+  assert.ok(calls.includes("/api/glatask/tasks/delegated-review"), "opening a review loads its full history");
   const approvalReadCount = calls.length;
   window.document.querySelector('#approvalRows [data-review-select="delegated-review"]').click();
-  assert.equal(calls.length, approvalReadCount, "selecting a review changes only the local presentation");
+  assert.equal(calls.length, approvalReadCount, "reselecting the active review does not reload its history");
 });

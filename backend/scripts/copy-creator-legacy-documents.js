@@ -58,14 +58,13 @@ function addReference(map, reference) {
 
 async function fetchReferences(db) {
   const references = new Map();
-  const [approaches, contracts, payableFiles, rightsFiles, paymentHistory] = await Promise.all([
+  const [approaches, contracts, payableFiles, paymentHistory] = await Promise.all([
     db.from("creator_work_approaches").select("communication_files"),
     db.from("creator_work_execution_contract_files").select("storage_bucket,storage_path,content_type,file_size_bytes"),
     db.from("creator_payable_invoice_files").select("storage_bucket,storage_path,content_type,file_size_bytes").is("deleted_at", null),
-    db.from("creator_rights_purchase_invoice_files").select("storage_bucket,storage_path,content_type,file_size_bytes").is("deleted_at", null),
     db.from("creator_legacy_payment_history").select("invoice_storage_bucket,invoice_storage_path,payment_contract_storage_bucket,payment_contract_storage_path")
   ]);
-  for (const result of [approaches, contracts, payableFiles, rightsFiles, paymentHistory]) {
+  for (const result of [approaches, contracts, payableFiles, paymentHistory]) {
     if (result.error) throw new Error(`Could not inventory Creator document references: ${result.error.message}`);
   }
   for (const row of approaches.data || []) {
@@ -81,10 +80,6 @@ async function fetchReferences(db) {
     content_type: row.content_type, file_size_bytes: row.file_size_bytes
   });
   for (const row of payableFiles.data || []) addReference(references, {
-    bucket: row.storage_bucket, path: row.storage_path,
-    content_type: row.content_type, file_size_bytes: row.file_size_bytes
-  });
-  for (const row of rightsFiles.data || []) addReference(references, {
     bucket: row.storage_bucket, path: row.storage_path,
     content_type: row.content_type, file_size_bytes: row.file_size_bytes
   });

@@ -1,5 +1,5 @@
 -- Replace alias-only creator merges with an atomic reassignment and source deletion.
--- Before apply, run the read-only FK inventory in docs/creator-followups/08-DATABASE-ARCHITECTURE.md
+-- Before apply, run the read-only FK inventory in docs/modules/creator-followups/architecture/DATABASE-ARCHITECTURE.md
 -- and reconcile each direct FK. Rehearse with a transaction fixture; rollback is a single
 -- transaction because profile/account/work/history reassignments and audit are atomic.
 -- The audit row is also the transaction-scoped authorization marker for the owner guard.

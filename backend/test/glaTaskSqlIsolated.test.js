@@ -5,6 +5,9 @@ const path = require("node:path");
 
 const enginePath = process.env.GLATASK_PGLITE_PATH;
 const SQL = file => fs.readFileSync(path.join(__dirname, "../sql", file), "utf8");
+const TEAM_PAGE_SQL = SQL("migrations/20261229_gla_task_team_page.sql");
+const WORKLOAD_PAGE_SQL = SQL("migrations/20261229_gla_task_workload_page.sql");
+const COMBINED_PROOF_SQL = SQL("migrations/20261229_gla_task_combined_proof.sql");
 const IDS = {
   manager: "00000000-0000-4000-8000-000000000001",
   employee: "00000000-0000-4000-8000-000000000002",
@@ -37,6 +40,23 @@ const WORKBOOK_USERS = [
   ["acc4f9de-a3a6-47f9-a970-39c77dcdf428", "Pragna"],
   ["24fc0ec2-1d6b-4f93-a4e7-273588c9b393", "Utsav"]
 ];
+
+test("Team Tasks and Workload pagination RPCs keep database limits, grants and full-set summaries", () => {
+  for (const [sql, functionName] of [[TEAM_PAGE_SQL, "gla_task_team_page"], [WORKLOAD_PAGE_SQL, "gla_task_workload_page"]]) {
+    assert.match(sql, new RegExp(`create or replace function public\\.${functionName}\\(`, "i"));
+    assert.match(sql, /v_size constant integer := 15/i);
+    assert.match(sql, /order by[\s\S]*\bid\b[\s\S]*limit v_size offset/i);
+    assert.match(sql, /revoke all on function[\s\S]*from public, anon, authenticated/i);
+    assert.match(sql, /grant execute on function[\s\S]*to service_role/i);
+    assert.doesNotMatch(sql, /\b(?:insert\s+into|update\s+public\.|delete\s+from)\b/i);
+  }
+  assert.match(TEAM_PAGE_SQL, /count\(\*\) as total from matched/i);
+  assert.match(TEAM_PAGE_SQL, /p_filters->'assignees' is null or t\.assigned_to in/i);
+  assert.match(TEAM_PAGE_SQL, /coalesce\(to_jsonb\(additional_links\),'\[\]'::jsonb\)/i);
+  assert.match(WORKLOAD_PAGE_SQL, /totals as \([\s\S]*?from filtered[\s\S]*?\), bounds as[\s\S]*?\), page_tasks as/i);
+  assert.match(WORKLOAD_PAGE_SQL, /'summary',[\s\S]*to_jsonb\(totals\)/i);
+  assert.match(WORKLOAD_PAGE_SQL, /p\.status = 'completed' and p\.efficiency_visible/i);
+});
 
 async function database() {
   const { PGlite } = require(enginePath);
@@ -71,7 +91,13 @@ async function endSessionForFixture(db, taskId, workerId) {
 
 async function installFresh(db) {
   await db.exec(SQL("create_gla_tasks.sql"));
-  await db.exec(SQL("gla_task_write_rpc.sql"));
+  const exclusivityGuard = "    if (v_proof_text is not null and (jsonb_array_length(v_proof_links)>0 or v_attachment_path is not null)) or (jsonb_array_length(v_proof_links)>0 and v_attachment_path is not null) then raise exception using errcode='22023', message='Choose one proof format: text, links, or one file'; end if;";
+  const legacyWriteRpc = SQL("gla_task_write_rpc.sql").replace("    v_link := v_proof_links->>0;", `${exclusivityGuard}\n    v_link := v_proof_links->>0;`);
+  await db.exec(legacyWriteRpc);
+  await db.exec(COMBINED_PROOF_SQL);
+  await db.exec(COMBINED_PROOF_SQL);
+  const installedWrite = (await db.query("select pg_get_functiondef('public.gla_task_write(uuid,text,jsonb)'::regprocedure) as definition")).rows[0].definition;
+  assert.doesNotMatch(installedWrite, /Choose one proof format: text, links, or one file/);
   await db.exec(SQL("gla_task_admin_config_rpc.sql"));
   await db.exec(`update public.employee_users set gla_task_role='MANAGER',gla_task_categories=array['Performance'] where id='${IDS.manager}';
     update public.employee_users set gla_task_role='MANAGER',gla_task_categories=array['Performance'] where id='${IDS.otherManager}';
@@ -85,6 +111,22 @@ function taskPayload(assignedTo, name, requestId, deadline = new Date(Date.now()
     submission_deadline: deadline, time_needed_minutes: 30, creation_request_id: requestId
   };
 }
+
+test("combined-proof migration removes only the proof exclusivity guard and is repeatable", {
+  skip: !enginePath && "Set GLATASK_PGLITE_PATH to run isolated PostgreSQL coverage"
+}, async () => {
+  const db = await database();
+  try {
+    await installFresh(db);
+    const definition = (await db.query("select pg_get_functiondef('public.gla_task_write(uuid,text,jsonb)'::regprocedure) as definition")).rows[0].definition;
+    assert.doesNotMatch(definition, /Choose one proof format: text, links, or one file/);
+    assert.match(definition, /Submission proof is required/);
+    assert.match(definition, /Proof text must be 80 characters or fewer/);
+    assert.match(definition, /no more than five proof links/);
+  } finally {
+    await db.close();
+  }
+});
 
 test("fresh PostgreSQL schema runs core workflow, retries, permissions, reminders and notifications", {
   skip: !enginePath && "Set GLATASK_PGLITE_PATH to run isolated PostgreSQL coverage"
@@ -422,20 +464,22 @@ test("fresh PostgreSQL schema runs core workflow, retries, permissions, reminder
     await assert.rejects(() => write(db, IDS.employee, "submit", {
       task_id: task.id, version: 2, request_id: "20000000-0000-4000-8000-000000000013"
     }), /Submission proof is required/);
-    await assert.rejects(() => write(db, IDS.employee, "submit", {
-      task_id: task.id, version: 2, request_id: "20000000-0000-4000-8000-000000000014", proof_text: "mixed", proof_links: ["https://example.com/proof"]
-    }), /Choose one proof format/);
-
     const submitted = await write(db, IDS.employee, "submit", {
-      task_id: task.id, version: 2, request_id: "20000000-0000-4000-8000-000000000001", proof_links: proofLinks
+      task_id: task.id, version: 2, request_id: "20000000-0000-4000-8000-000000000001",
+      proof_text: "Completed and checked the task.", proof_links: proofLinks,
+      attachment_path: `${task.id}/${IDS.employee}/proof.csv`, attachment_name: "proof.csv",
+      attachment_content_type: "text/csv", attachment_size: 128
     });
     assert.equal(submitted.status, "waiting_approval");
     assert.equal(submitted.submitted_at != null, true);
-    const savedSubmission = (await db.query("select version,submitted_by,submitted_at,proof_links from public.gla_task_submissions where task_id=$1", [task.id])).rows[0];
+    const savedSubmission = (await db.query("select version,submitted_by,submitted_at,proof_text,proof_links,attachment_name,attachment_size from public.gla_task_submissions where task_id=$1", [task.id])).rows[0];
     assert.equal(savedSubmission.version, 1);
     assert.equal(savedSubmission.submitted_by, IDS.employee);
     assert.ok(savedSubmission.submitted_at);
+    assert.equal(savedSubmission.proof_text, "Completed and checked the task.");
     assert.deepEqual(savedSubmission.proof_links, proofLinks);
+    assert.equal(savedSubmission.attachment_name, "proof.csv");
+    assert.equal(savedSubmission.attachment_size, 128);
     await assert.rejects(() => write(db, IDS.employee, "start", { task_id: task.id, version: 3 }), /cannot be started in its current state/);
     await assert.rejects(() => write(db, IDS.employee, "resume", { task_id: task.id, version: 3 }), /Pausing and resuming work are disabled/);
     await assert.rejects(() => write(db, IDS.employee, "complete", { task_id: task.id, version: 3 }), /Unsupported task operation/);
@@ -1287,8 +1331,7 @@ test("20261221 existing-project upgrade migrates reviewers and applies Anshul/Ad
   });
   assert.equal(unrestricted.approver_id, IDS.admin);
   await write(db, IDS.employee, "start", { task_id: unrestricted.id, version: 1 });
-  await write(db, IDS.employee, "stop_for_submission", { task_id: unrestricted.id, version: 2 });
-  await write(db, IDS.employee, "submit", { task_id: unrestricted.id, version: 3, request_id: "50000000-0000-4000-8000-000000000061", proof_text: "Ready" });
+  await write(db, IDS.employee, "submit", { task_id: unrestricted.id, version: 2, request_id: "50000000-0000-4000-8000-000000000061", proof_text: "Ready" });
   const reviewedByOtherAdmin = await write(db, IDS.otherManager, "approve", { task_id: unrestricted.id, version: 4 });
   assert.equal(reviewedByOtherAdmin.status, "completed");
   assert.equal((await db.query("select reviewed_by from public.gla_task_submissions where task_id=$1", [unrestricted.id])).rows[0].reviewed_by, IDS.otherManager);

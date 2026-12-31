@@ -1,5 +1,5 @@
 -- Atomic text-message insert plus conversation-preview update.
--- Applied manually in Supabase SQL editor (see CLAUDE.md).
+-- Applied manually in Supabase SQL editor (see docs/architecture/ENGINEERING.md).
 create or replace function send_chat_message(
   p_sender_id uuid,
   p_conversation_id uuid,

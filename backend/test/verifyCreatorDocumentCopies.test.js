@@ -15,7 +15,6 @@ function harness() {
     ] }],
     creator_work_execution_contract_files: [{ storage_bucket: "GlasafeOPS", storage_path: "creator-contract/b.pdf", file_size_bytes: 3 }],
     creator_payable_invoice_files: [{ storage_bucket: "GlasafeOPS", storage_path: "creator-payment/missing.pdf", file_size_bytes: 3, deleted_at: null }],
-    creator_rights_purchase_invoice_files: [{ storage_bucket: "GlasafeOPS", storage_path: "creator-rights/c.pdf", file_size_bytes: 3, deleted_at: null }],
     creator_legacy_payment_history: []
   };
   const bytes = new Map();

@@ -6,11 +6,6 @@
 node_modules/
 logs/
 csv/
-.claude/
-!.claude/
-!.claude/agents/
-!.claude/agents/*.md
-.claude/settings.local.json
 
 .vscode/
 
@@ -37,12 +32,17 @@ Thumbs.db
 # Local Graphify codebase graph artifacts
 graphify-out/
 
+# Local temporary files
+/.tmp/
+
 # Playwright local credentials and generated artifacts
 backend/.env.playwright
 backend/playwright/.auth/
 backend/playwright-report/
 backend/test-results/
 
-# Local agent runs and stray shell output
+# Local agent runs
 /.ralph/
-/tore --staged .env
+
+# Private Creator history CSVs, evidence and import reports
+/private-imports/

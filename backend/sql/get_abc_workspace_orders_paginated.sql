@@ -68,56 +68,12 @@ with params as (
       or nullif(trim(coalesce(p_worked_by_name, '')), '') is not null
     ) as agent_selected
 ),
--- Effective lead timestamps
+-- Lead rows with their effective timestamp.
 lead_rows as (
   select
     l.*,
     coalesce(l.lead_created_at, public.parse_abc_created_at(l.lead_created_at_raw)) as effective_lead_created_at
   from public.abc_leads l
-),
--- The retention campaign owns the first 30 hours after a lead is created.
--- Leads with an order in that window are intentionally absent from ABC.
-unassigned_older_leads as (
-  select l.*
-  from lead_rows l
-  where l.assigned_to_user_id is null
-    and l.effective_lead_created_at is not null
-    and l.effective_lead_created_at < now() - interval '30 hours'
-),
-lead_contact_keys as (
-  select id, effective_lead_created_at, 'E:' || lower(trim(email_normalized)) as contact_key
-  from unassigned_older_leads
-  where nullif(trim(coalesce(email_normalized, '')), '') is not null
-  union all
-  select id, effective_lead_created_at,
-         'P:' || right(regexp_replace(coalesce(phone_normalized, ''), '[^0-9]', '', 'g'), 10) as contact_key
-  from unassigned_older_leads
-  where nullif(trim(coalesce(phone_normalized, '')), '') is not null
-),
-shopify_contact_keys as (
-  select 'E:' || lower(trim(email)) as contact_key, created_at
-  from public.shopify
-  where nullif(trim(coalesce(email, '')), '') is not null
-  union all
-  select 'P:' || right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 10), created_at
-  from public.shopify
-  where nullif(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), '') is not null
-  union all
-  select 'P:' || right(regexp_replace(coalesce(billing_phone, ''), '[^0-9]', '', 'g'), 10), created_at
-  from public.shopify
-  where nullif(regexp_replace(coalesce(billing_phone, ''), '[^0-9]', '', 'g'), '') is not null
-  union all
-  select 'P:' || right(regexp_replace(coalesce(shipping_phone, ''), '[^0-9]', '', 'g'), 10), created_at
-  from public.shopify
-  where nullif(regexp_replace(coalesce(shipping_phone, ''), '[^0-9]', '', 'g'), '') is not null
-),
-matched_lead_ids as materialized (
-  select distinct lck.id
-  from lead_contact_keys lck
-  join shopify_contact_keys sck
-    on sck.contact_key = lck.contact_key
-   and sck.created_at >= lck.effective_lead_created_at
-   and sck.created_at <= lck.effective_lead_created_at + interval '30 hours'
 ),
 eligible_leads as materialized (
   select l.*
@@ -133,16 +89,22 @@ eligible_leads as materialized (
        )
      )
 ),
--- Work events from the actions table (SAVE_OUTCOME only)
+-- Group duplicate SAVE_OUTCOME events by the old DISTINCT ON key before the event summaries.
+-- MIN(actor_name) preserves its ascending actor-name tie-breaker; worked_at is NOT NULL.
 save_actions as (
   select
-    a.abc_lead_id,
-    a.actor_user_id,
-    upper(trim(coalesce(a.actor_name, ''))) as actor_name_key,
-    nullif(trim(coalesce(a.actor_name, '')), '') as actor_name,
-    a.worked_at
-  from public.abc_lead_actions a
-  where a.action_type = 'SAVE_OUTCOME'
+    source.abc_lead_id,
+    source.actor_user_id,
+    upper(trim(coalesce(source.actor_name, ''))) as actor_name_key,
+    min(nullif(trim(coalesce(source.actor_name, '')), '')) as actor_name,
+    min(source.worked_at) as worked_at
+  from public.abc_lead_actions source
+  where source.action_type = 'SAVE_OUTCOME'
+  group by
+    source.abc_lead_id,
+    source.actor_user_id,
+    upper(trim(coalesce(source.actor_name, ''))),
+    coalesce(source.worked_at, 'epoch'::timestamptz)
 ),
 -- Fallback work events from leads that have no action row yet
 lead_save_actions as (
@@ -161,34 +123,19 @@ lead_save_actions as (
       where a.abc_lead_id = l.id
     )
 ),
--- Deduplicated work events
-work_events_raw as (
-  select abc_lead_id, actor_user_id, actor_name_key, actor_name, worked_at, 'ACTION'::text as event_source
-  from save_actions
-  union all
-  select abc_lead_id, actor_user_id, actor_name_key, actor_name, worked_at, 'LEAD'::text as event_source
-  from lead_save_actions
-),
+-- save_actions is already grouped by the exact DISTINCT ON event key. Fallback rows
+-- exist only for leads with no action row, so the union needs no second full sort.
 work_events as (
-  select distinct on (
-    abc_lead_id,
-    coalesce(actor_user_id::text, ''),
-    actor_name_key,
-    coalesce(worked_at, 'epoch'::timestamptz)
-  )
+  select
     abc_lead_id,
     actor_user_id,
     actor_name_key,
     actor_name,
     worked_at
-  from work_events_raw
-  order by
-    abc_lead_id,
-    coalesce(actor_user_id::text, ''),
-    actor_name_key,
-    coalesce(worked_at, 'epoch'::timestamptz),
-    case when event_source = 'ACTION' then 1 else 2 end,
-    actor_name
+  from save_actions
+  union all
+  select abc_lead_id, actor_user_id, actor_name_key, actor_name, worked_at
+  from lead_save_actions
 ),
 -- Agent dropdown options (whole-set, cheap — just distinct actors)
 agent_options as (

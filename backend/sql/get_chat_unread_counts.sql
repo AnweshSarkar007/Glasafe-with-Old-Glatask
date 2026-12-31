@@ -1,5 +1,5 @@
 -- One round-trip unread-count reader for the chat sidebar/badge.
--- Applied manually in Supabase SQL editor (see CLAUDE.md).
+-- Applied manually in Supabase SQL editor (see docs/architecture/ENGINEERING.md).
 create or replace function get_chat_unread_counts(p_user_id uuid)
 returns jsonb
 language sql

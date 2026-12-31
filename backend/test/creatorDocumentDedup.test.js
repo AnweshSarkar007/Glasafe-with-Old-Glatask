@@ -47,7 +47,7 @@ test("unsupported source MIME types appear in preflight and block apply before s
     file_size_bytes: 7, deleted_at: null };
   const tables = {
     creator_work_approaches: [], creator_work_execution_contract_files: [], creator_payable_invoice_files: [sourceFile],
-    creator_rights_purchase_invoice_files: [], creator_legacy_payment_history: [], creator_accepted_deal_reconciliations: [],
+    creator_legacy_payment_history: [], creator_accepted_deal_reconciliations: [],
     creator_legacy_document_copies: []
   };
   const writes = [];
@@ -104,7 +104,7 @@ test("reference merge preserves every invoice attachment association and recogni
   assert.equal(reference.association_keys.size, 2);
   assert.equal(isDeletedOnlyInvoiceReference(reference), false, "one active association keeps the shared path actionable");
   const [tombstone] = mergeReferences([
-    { source_bucket: "creator-private-documents", source_path: "gone.pdf", reference_types: ["creator_rights_purchase_invoice_files.deleted"], association_keys: ["rights:file-c:deleted"] }
+    { source_bucket: "creator-private-documents", source_path: "gone.pdf", reference_types: ["creator_payable_invoice_files.deleted"], association_keys: ["payable:file-c:deleted"] }
   ], []);
   assert.equal(isDeletedOnlyInvoiceReference(tombstone), true);
 });

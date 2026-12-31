@@ -33,6 +33,8 @@ declare
   v_submission_version integer;
   v_created boolean := false;
   v_link text;
+  v_task_description text;
+  v_additional_links text[];
   v_proof_text text;
   v_proof_links jsonb;
   v_attachment_path text;
@@ -82,6 +84,10 @@ begin
     if length(trim(coalesce(p_payload->>'task_name',''))) not between 1 and 50 then
       raise exception using errcode='22023', message='Task name must contain 1 to 50 characters';
     end if;
+    v_task_description := trim(coalesce(p_payload->>'task_description',''));
+    if length(v_task_description) not between 1 and 2000 then raise exception using errcode='22023', message='Task description is required and must be 2,000 characters or fewer'; end if;
+    select coalesce(array_agg(trim(value) order by ordinality), '{}') into v_additional_links from jsonb_array_elements_text(coalesce(p_payload->'additional_links','[]'::jsonb)) with ordinality as links(value,ordinality) where trim(value)<>'';
+    if cardinality(v_additional_links)>10 or exists(select 1 from unnest(v_additional_links) link where length(link)>2048 or link !~* '^https?://[^/@?#[:space:]]+([/?#][^[:space:]]*)?$') then raise exception using errcode='22023', message='Additional links must contain up to 10 valid HTTP or HTTPS URLs'; end if;
     if coalesce((p_payload->>'time_needed_minutes')::integer,0) not between 1 and 7200 then
       raise exception using errcode='22023', message='Time needed must be between 1 and 7,200 minutes';
     end if;
@@ -142,8 +148,8 @@ begin
     end if;
     v_link := nullif(trim(p_payload->>'task_link'),'');
     if v_link is not null and (length(v_link)>2048 or v_link !~* '^https?://[^/@?#[:space:]]+([/?#][^[:space:]]*)?$') then raise exception using errcode='22023', message='Task link must be an HTTP or HTTPS URL'; end if;
-    insert into public.gla_tasks(task_giver_id,assigned_to,approver_id,assignment_membership_id,category,task_name,task_link,submission_deadline,original_deadline_at,time_needed_minutes,original_time_needed_minutes,status,creation_request_id)
-    values(p_actor_id,v_assignee_id,v_approver_id,v_membership_id,v_category,trim(p_payload->>'task_name'),v_link,(p_payload->>'submission_deadline')::timestamptz,(p_payload->>'submission_deadline')::timestamptz,(p_payload->>'time_needed_minutes')::integer,(p_payload->>'time_needed_minutes')::integer,'not_started',v_request_id)
+    insert into public.gla_tasks(task_giver_id,assigned_to,approver_id,assignment_membership_id,category,task_name,task_description,additional_links,task_link,submission_deadline,original_deadline_at,time_needed_minutes,original_time_needed_minutes,status,creation_request_id)
+    values(p_actor_id,v_assignee_id,v_approver_id,v_membership_id,v_category,trim(p_payload->>'task_name'),v_task_description,v_additional_links,v_link,(p_payload->>'submission_deadline')::timestamptz,(p_payload->>'submission_deadline')::timestamptz,(p_payload->>'time_needed_minutes')::integer,(p_payload->>'time_needed_minutes')::integer,'not_started',v_request_id)
     on conflict(task_giver_id,creation_request_id) do nothing returning * into v_task;
     v_created := found;
     if not v_created then select * into v_task from public.gla_tasks where task_giver_id=p_actor_id and creation_request_id=v_request_id; end if;
@@ -213,7 +219,6 @@ begin
     if (v_attachment_path is null) <> (v_attachment_name is null) or (v_attachment_path is null) <> (v_attachment_size is null) then raise exception using errcode='22023', message='Attachment metadata is incomplete'; end if;
     if v_attachment_path is not null and (v_attachment_path !~ ('^'||v_task_id::text||'/'||p_actor_id::text||'/') or v_attachment_size<1 or v_attachment_size>2097152 or lower(split_part(v_attachment_name,'.',array_length(string_to_array(v_attachment_name,'.'),1))) not in ('pdf','docx','xlsx','csv','txt')) then raise exception using errcode='22023', message='Attachment must be your uploaded PDF, DOCX, XLSX, CSV or TXT file up to 2 MB'; end if;
     if coalesce(length(v_proof_text),0)=0 and jsonb_array_length(v_proof_links)=0 and v_attachment_path is null then raise exception using errcode='22023', message='Submission proof is required'; end if;
-    if (v_proof_text is not null and (jsonb_array_length(v_proof_links)>0 or v_attachment_path is not null)) or (jsonb_array_length(v_proof_links)>0 and v_attachment_path is not null) then raise exception using errcode='22023', message='Choose one proof format: text, links, or one file'; end if;
     v_link := v_proof_links->>0;
     update public.gla_task_time_sessions set ended_at=v_now where task_id=v_task_id and worker_id=p_actor_id and ended_at is null;
     if not found and not exists(select 1 from public.gla_task_time_sessions where task_id=v_task_id and worker_id=p_actor_id) then raise exception using errcode='22023', message='Start the task before submitting'; end if;
@@ -259,7 +264,7 @@ begin
     if p_actor_id<>v_task.task_giver_id and v_actor.gla_task_role<>'ADMIN' then raise exception using errcode='42501', message='Only the original giver can edit task planning'; end if;
     if p_payload ? 'approver_id' then v_approver_id := nullif(p_payload->>'approver_id','')::uuid; end if;
     if p_actor_id<>v_task.task_giver_id and v_reason is null then raise exception using errcode='22023', message='Admin changes require a reason'; end if;
-    v_old := jsonb_build_object('task_name',v_task.task_name,'task_link',v_task.task_link,'submission_deadline',v_task.submission_deadline,'time_needed_minutes',v_task.time_needed_minutes,'category',v_task.category);
+    v_old := jsonb_build_object('task_name',v_task.task_name,'task_description',v_task.task_description,'additional_links',v_task.additional_links,'task_link',v_task.task_link,'submission_deadline',v_task.submission_deadline,'time_needed_minutes',v_task.time_needed_minutes,'category',v_task.category);
     if ((p_payload ? 'submission_deadline' and nullif(p_payload->>'submission_deadline','')::timestamptz is distinct from v_task.submission_deadline) or (p_payload ? 'time_needed_minutes' and (p_payload->>'time_needed_minutes')::integer is distinct from v_task.time_needed_minutes)) and v_reason is null then
       raise exception using errcode='22023', message='Provide a reason for changing the deadline or estimate';
     end if;
@@ -291,10 +296,14 @@ begin
       if v_reason is null then raise exception using errcode='22023', message='Approver change requires a reason'; end if;
     end if;
     v_link := case when p_payload ? 'task_link' then nullif(trim(p_payload->>'task_link'),'') else v_task.task_link end;
+    v_task_description := case when p_payload ? 'task_description' then trim(coalesce(p_payload->>'task_description','')) else v_task.task_description end;
+    if p_payload ? 'task_description' and (v_task_description is null or length(v_task_description) not between 1 and 2000) then raise exception using errcode='22023', message='Task description is required and must be 2,000 characters or fewer'; end if;
+    v_additional_links := case when p_payload ? 'additional_links' then array(select trim(value) from jsonb_array_elements_text(p_payload->'additional_links') with ordinality as links(value,ordinality) where trim(value)<>'' order by ordinality) else v_task.additional_links end;
+    if cardinality(v_additional_links)>10 or exists(select 1 from unnest(v_additional_links) link where length(link)>2048 or link !~* '^https?://[^/@?#[:space:]]+([/?#][^[:space:]]*)?$') then raise exception using errcode='22023', message='Additional links must contain up to 10 valid HTTP or HTTPS URLs'; end if;
     if v_link is not null and (length(v_link)>2048 or v_link !~* '^https?://[^/@?#[:space:]]+([/?#][^[:space:]]*)?$') then raise exception using errcode='22023', message='Task link must be HTTP or HTTPS'; end if;
-    update public.gla_tasks set task_name=coalesce(nullif(trim(p_payload->>'task_name'),''),task_name),task_link=v_link,submission_deadline=case when p_payload ? 'submission_deadline' then (p_payload->>'submission_deadline')::timestamptz else submission_deadline end,time_needed_minutes=case when p_payload ? 'time_needed_minutes' then (p_payload->>'time_needed_minutes')::integer else time_needed_minutes end,category=case when p_payload ? 'category' then p_payload->>'category' else category end,assignment_membership_id=case when p_payload ? 'category' and p_payload->>'category' is distinct from category then v_membership_id else assignment_membership_id end,approver_id=case when p_payload ? 'category' and p_payload->>'category' is distinct from category and assigned_to=task_giver_id then null when p_payload ? 'approver_id' then v_approver_id else approver_id end,updated_at=v_now,version=version+1 where id=v_task_id returning * into v_task;
+    update public.gla_tasks set task_name=coalesce(nullif(trim(p_payload->>'task_name'),''),task_name),task_description=v_task_description,additional_links=v_additional_links,task_link=v_link,submission_deadline=case when p_payload ? 'submission_deadline' then (p_payload->>'submission_deadline')::timestamptz else submission_deadline end,time_needed_minutes=case when p_payload ? 'time_needed_minutes' then (p_payload->>'time_needed_minutes')::integer else time_needed_minutes end,category=case when p_payload ? 'category' then p_payload->>'category' else category end,assignment_membership_id=case when p_payload ? 'category' and p_payload->>'category' is distinct from category then v_membership_id else assignment_membership_id end,approver_id=case when p_payload ? 'category' and p_payload->>'category' is distinct from category and assigned_to=task_giver_id then null when p_payload ? 'approver_id' then v_approver_id else approver_id end,updated_at=v_now,version=version+1 where id=v_task_id returning * into v_task;
     update public.gla_tasks set legacy_review_required=(category is null or time_needed_minutes is null or time_needed_minutes<=0 or (approver_id is null and task_giver_id is distinct from assigned_to)) where id=v_task_id returning * into v_task;
-    v_new := jsonb_build_object('task_name',v_task.task_name,'task_link',v_task.task_link,'submission_deadline',v_task.submission_deadline,'time_needed_minutes',v_task.time_needed_minutes,'category',v_task.category);
+    v_new := jsonb_build_object('task_name',v_task.task_name,'task_description',v_task.task_description,'additional_links',v_task.additional_links,'task_link',v_task.task_link,'submission_deadline',v_task.submission_deadline,'time_needed_minutes',v_task.time_needed_minutes,'category',v_task.category);
     insert into public.gla_task_events(task_id,actor_id,event_type,reason,details) values(v_task_id,p_actor_id,'planning_changed',v_reason,jsonb_build_object('before',v_old,'after',v_new));
     for v_recipient in select distinct recipient_id from unnest(array[v_task.assigned_to,v_task.task_giver_id,v_task.approver_id]) as recipients(recipient_id) where recipient_id is not null and recipient_id<>p_actor_id loop
       v_recipient_roles := '{}';

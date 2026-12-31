@@ -1,5 +1,5 @@
 -- Prepared import from the TEAM worksheet in GLASAFE_TECH WORK (1).xlsx.
--- Apply manually only after reviewing docs/GLATASK_WORKBOOK_MAPPING.md.
+-- Apply manually only after reviewing docs/modules/glatask/WORKBOOK_MAPPING.md.
 -- Reconciled with the configured project's active membership rows on 2026-12-09.
 -- Includes verified account matches and the goal-confirmed Shweta/Sweta identity.
 -- Owner supplied Pragna (acc4f9de-a3a6-47f9-a970-39c77dcdf428) and Utsav (24fc0ec2-1d6b-4f93-a4e7-273588c9b393) account IDs.

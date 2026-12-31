@@ -96,8 +96,8 @@ async function serve(callback) {
 }
 
 test("Team Workload summary counts pending, approval, overdue and estimated work correctly", async () => {
-  const originalWorkload = glaTaskCore.workload;
-  glaTaskCore.workload = async () => [
+  const originalWorkloadPage = glaTaskCore.workloadPage;
+  glaTaskCore.workloadPage = async () => ({ data: [
     ...[
       { id: "new", status: "not_started", time_needed_minutes: 30, overdue: false, timer_visible: false },
       { id: "late-running", status: "in_progress", time_needed_minutes: 60, overdue: true, timer_visible: true, actual_seconds: 60, timer_running: true },
@@ -105,7 +105,8 @@ test("Team Workload summary counts pending, approval, overdue and estimated work
       { id: "done", status: "completed", time_needed_minutes: 20, overdue: false, timer_visible: false },
       { id: "cancelled", status: "cancelled", time_needed_minutes: 40, overdue: false, timer_visible: false }
     ].map(row => ({ ...row, assigned_to: IDS.employee, assigned_to_name: "Employee", task_giver_id: IDS.manager, task_giver_name: "Manager", category: "Performance", task_name: row.id }))
-  ];
+  ], page: 1, pageSize: 15, total: 5, totalPages: 1,
+    summary: { pending_tasks: 3, pending_approvals: 1, overdue: 1, estimated_minutes: 105 } });
   try {
     await serve(async base => {
       const response = await fetch(`${base}/api/glatask/workload`, { headers: { Cookie: cookieFor(IDS.admin) } });
@@ -116,11 +117,11 @@ test("Team Workload summary counts pending, approval, overdue and estimated work
       assert.equal(body.summary.overdue, 1);
       assert.equal(body.summary.estimated_minutes, 105);
     });
-  } finally { glaTaskCore.workload = originalWorkload; }
+  } finally { glaTaskCore.workloadPage = originalWorkloadPage; }
 });
 
 test("Team Workload pagination preserves newest-first order across the page boundary", async () => {
-  const originalWorkload = glaTaskCore.workload;
+  const originalWorkloadPage = glaTaskCore.workloadPage;
   const rows = Array.from({ length: 22 }, (_, index) => {
     const ordinal = 22 - index;
     return {
@@ -129,36 +130,72 @@ test("Team Workload pagination preserves newest-first order across the page boun
       assigned_to_name: "Employee", task_giver_id: IDS.manager, task_giver_name: "Manager", category: "Performance"
     };
   });
-  rows.employees = [];
-  rows.categories = [];
-  rows.givers = [];
-  glaTaskCore.workload = async () => rows;
+  glaTaskCore.workloadPage = async (_db, _userId, _filters, page) => ({
+    data: rows.slice((page - 1) * 15, page * 15), page, pageSize: 15, total: rows.length, totalPages: 2,
+    summary: {}, filter_options: { employees: [], categories: [], givers: [] }
+  });
   try {
     await serve(async base => {
       const headers = { Cookie: cookieFor(IDS.admin) };
-      const firstResponse = await fetch(`${base}/api/glatask/workload?page=1`, { headers });
+      const firstResponse = await fetch(`${base}/api/glatask/workload?page=1&pageSize=15`, { headers });
       const first = await firstResponse.json();
       assert.equal(firstResponse.status, 200, JSON.stringify(first));
-      assert.equal(first.data.length, 20);
+      assert.equal(first.data.length, 15);
       assert.equal(first.data[0].id, "task-22");
-      assert.equal(first.data.at(-1).id, "task-3");
+      assert.equal(first.data.at(-1).id, "task-8");
       assert.equal(first.totalPages, 2);
 
-      const secondResponse = await fetch(`${base}/api/glatask/workload?page=2`, { headers });
+      const secondResponse = await fetch(`${base}/api/glatask/workload?page=2&pageSize=15`, { headers });
       const second = await secondResponse.json();
       assert.equal(secondResponse.status, 200, JSON.stringify(second));
-      assert.deepEqual(second.data.map(row => row.id), ["task-2", "task-1"]);
+      assert.deepEqual(second.data.map(row => row.id), Array.from({ length: 7 }, (_, index) => `task-${7-index}`));
     });
-  } finally { glaTaskCore.workload = originalWorkload; }
+  } finally { glaTaskCore.workloadPage = originalWorkloadPage; }
+});
+
+test("Team Tasks and Team Workload routes forward filters and enforce fifteen-row pages", async () => {
+  const originalTeamPage = glaTaskCore.teamPage;
+  const originalWorkloadPage = glaTaskCore.workloadPage;
+  const calls = [];
+  glaTaskCore.teamPage = async (_db, userId, filters, page) => {
+    calls.push({ section: "team", userId, filters, page });
+    return { data: [], page, pageSize: 15, total: 31, totalPages: 3 };
+  };
+  glaTaskCore.workloadPage = async (_db, userId, filters, page) => {
+    calls.push({ section: "workload", userId, filters, page });
+    return { data: [], page, pageSize: 15, total: 16, totalPages: 2, summary: {}, filter_options: { employees: [], categories: [], givers: [] } };
+  };
+  try {
+    await serve(async base => {
+      const headers = { Cookie: cookieFor(IDS.admin) };
+      const team = await fetch(`${base}/api/glatask/team-tasks?page=3&pageSize=250&category=Performance&person=${IDS.employee}&assignees=${IDS.employee},${IDS.manager}&giver=${IDS.manager}&status=completed&deadlineFrom=2026-12-01T00:00:00Z&deadlineTo=2026-12-31T23:59:59Z`, { headers });
+      const teamBody = await team.json();
+      assert.equal(team.status, 200, JSON.stringify(teamBody));
+      assert.equal(teamBody.pageSize, 15);
+      assert.equal(teamBody.totalPages, 3);
+      const workload = await fetch(`${base}/api/glatask/workload?page=2&pageSize=250&employee=${IDS.employee}&category=Performance&giver=${IDS.manager}&status=in_progress&dateFrom=2026-12-01&dateTo=2026-12-30`, { headers });
+      const workloadBody = await workload.json();
+      assert.equal(workload.status, 200, JSON.stringify(workloadBody));
+      assert.equal(workloadBody.pageSize, 15);
+      assert.equal(workloadBody.totalPages, 2);
+      const emptyDesignation = await fetch(`${base}/api/glatask/team-tasks?page=1&pageSize=15&assignees=`, { headers });
+      assert.equal(emptyDesignation.status, 200);
+    });
+    assert.deepEqual(calls, [
+      { section: "team", userId: IDS.admin, filters: { category: "Performance", person: IDS.employee, assignees: [IDS.employee, IDS.manager], giver: IDS.manager, status: "completed", deadlineFrom: "2026-12-01T00:00:00Z", deadlineTo: "2026-12-31T23:59:59Z" }, page: 3 },
+      { section: "workload", userId: IDS.admin, filters: { employee: IDS.employee, category: "Performance", giver: IDS.manager, status: "in_progress", dateFrom: "2026-12-01", dateTo: "2026-12-30" }, page: 2 },
+      { section: "team", userId: IDS.admin, filters: { category: undefined, person: undefined, assignees: [], giver: undefined, status: undefined, deadlineFrom: undefined, deadlineTo: undefined }, page: 1 }
+    ]);
+  } finally {
+    glaTaskCore.teamPage = originalTeamPage;
+    glaTaskCore.workloadPage = originalWorkloadPage;
+  }
 });
 
 test("Team Workload includes overall productivity only for a selected employee", async () => {
-  const originalWorkload = glaTaskCore.workload;
-  const rows = [];
-  rows.employees = [];
-  rows.categories = [];
-  rows.overall_productivity_percent = 142.5;
-  glaTaskCore.workload = async () => rows;
+  const originalWorkloadPage = glaTaskCore.workloadPage;
+  glaTaskCore.workloadPage = async (_db, _userId, filters) => ({ data: [], page: 1, pageSize: 15, total: 0, totalPages: 0,
+    summary: filters.employee ? { overall_productivity_percent: 142.5 } : {}, filter_options: { employees: [], categories: [], givers: [] } });
   try {
     await serve(async base => {
       const headers = { Cookie: cookieFor(IDS.admin) };
@@ -170,33 +207,29 @@ test("Team Workload includes overall productivity only for a selected employee",
       const all = await allResponse.json();
       assert.equal(Object.hasOwn(all.summary, "overall_productivity_percent"), false);
     });
-  } finally { glaTaskCore.workload = originalWorkload; }
+  } finally { glaTaskCore.workloadPage = originalWorkloadPage; }
 });
 
 test("Team Workload returns giver options separately from rows filtered by the selected giver", async () => {
-  const originalWorkload = glaTaskCore.workload;
-  const rows = [];
-  rows.employees = [];
-  rows.categories = ["Performance"];
-  rows.givers = [{ id: IDS.admin, name: "Anshul Choukhany" }, { id: IDS.manager, name: "Manager" }];
-  glaTaskCore.workload = async () => rows;
+  const originalWorkloadPage = glaTaskCore.workloadPage;
+  const givers = [{ id: IDS.admin, name: "Anshul Choukhany" }, { id: IDS.manager, name: "Manager" }];
+  glaTaskCore.workloadPage = async () => ({ data: [], page: 1, pageSize: 15, total: 0, totalPages: 0, summary: {},
+    filter_options: { employees: [], categories: ["Performance"], givers } });
   try {
     await serve(async base => {
       const response = await fetch(`${base}/api/glatask/workload?giver=${IDS.admin}`, { headers: { Cookie: cookieFor(IDS.admin) } });
       const body = await response.json();
       assert.equal(response.status, 200, JSON.stringify(body));
       assert.deepEqual(body.data, [], "giver options do not widen the selected giver's data rows");
-      assert.deepEqual(body.filter_options.givers, rows.givers);
+      assert.deepEqual(body.filter_options.givers, givers);
     });
-  } finally { glaTaskCore.workload = originalWorkload; }
+  } finally { glaTaskCore.workloadPage = originalWorkloadPage; }
 });
 
 test("Team Workload serializes the authorised roster independently of task rows", async () => {
-  const originalWorkload = glaTaskCore.workload;
-  const rows = [];
-  rows.employees = [{ id: IDS.employee, name: "Employee" }];
-  rows.categories = ["Performance"];
-  glaTaskCore.workload = async () => rows;
+  const originalWorkloadPage = glaTaskCore.workloadPage;
+  glaTaskCore.workloadPage = async () => ({ data: [], page: 1, pageSize: 15, total: 0, totalPages: 0, summary: {},
+    filter_options: { employees: [{ id: IDS.employee, name: "Employee" }], categories: ["Performance"], givers: [] } });
   try {
     await serve(async base => {
       const response = await fetch(`${base}/api/glatask/workload`, { headers: { Cookie: cookieFor(IDS.manager) } });
@@ -206,22 +239,27 @@ test("Team Workload serializes the authorised roster independently of task rows"
       assert.deepEqual(body.filter_options.employees, [{ id: IDS.employee, name: "Employee" }]);
       assert.deepEqual(body.filter_options.categories, ["Performance"]);
     });
-  } finally { glaTaskCore.workload = originalWorkload; }
+  } finally { glaTaskCore.workloadPage = originalWorkloadPage; }
 });
 
 test("Team Workload filters update rows and summary together, and clearing restores authorized results", async () => {
-  const originalWorkload = glaTaskCore.workload;
+  const originalWorkloadPage = glaTaskCore.workloadPage;
   const allRows = [
     { id: "performance", assigned_to: IDS.employee, assigned_to_name: "Employee", task_giver_id: IDS.manager, task_giver_name: "Manager", category: "Performance", task_name: "Performance work", status: "in_progress", time_needed_minutes: 30, overdue: true, timer_visible: true, actual_seconds: 3000, timer_running: false, effort_by_worker: [{ worker_id: "10000000-0000-4000-8000-000000000099", worker_name: "Former worker", worker_active: true, actual_seconds: 1200 }] },
     { id: "socials", assigned_to: IDS.inactive, assigned_to_name: "Inactive", task_giver_id: IDS.admin, task_giver_name: "Admin", category: "Socials", task_name: "Social work", status: "not_started", time_needed_minutes: 20, overdue: false, timer_visible: false }
   ];
   const seenFilters = [];
-  glaTaskCore.workload = async (_db, _userId, filters) => {
+  glaTaskCore.workloadPage = async (_db, _userId, filters) => {
     seenFilters.push(filters);
-    return allRows.filter(row => (!filters.employee || row.assigned_to === filters.employee)
+    const rows = allRows.filter(row => (!filters.employee || row.assigned_to === filters.employee)
       && (!filters.category || row.category === filters.category)
       && (!filters.giver || row.task_giver_id === filters.giver)
       && (!filters.status || row.status === filters.status));
+    return { data: rows, page: 1, pageSize: 15, total: rows.length, totalPages: rows.length ? 1 : 0,
+      summary: { pending_tasks: rows.filter(row => !["completed", "cancelled"].includes(row.status)).length,
+        overdue: rows.filter(row => row.overdue).length,
+        estimated_minutes: rows.filter(row => !["completed", "cancelled"].includes(row.status)).reduce((sum, row) => sum + row.time_needed_minutes, 0) },
+      filter_options: { employees: [], categories: [], givers: [] } };
   };
   try {
     await serve(async base => {
@@ -244,7 +282,7 @@ test("Team Workload filters update rows and summary together, and clearing resto
       assert.equal(cleared.summary.estimated_minutes, 50);
       assert.equal(cleared.filter_options.employees.some(row => row.name === "Former worker"), false, "task history does not add unrelated timer workers to the authorised roster");
     });
-  } finally { glaTaskCore.workload = originalWorkload; }
+  } finally { glaTaskCore.workloadPage = originalWorkloadPage; }
 });
 
 test("GlaTask pages and direct API routes enforce task roles independently of global role", async () => {
@@ -604,7 +642,7 @@ test("opt-in Team Tasks timing includes the service reads passed by the route", 
     assert.equal(records.length, 1);
     assert.equal(records[0].route, "team-tasks");
     assert.equal(records[0].outcome, "success");
-    for (const operation of ["team_tasks_user_read", "team_tasks_rows_read", "team_tasks_people_read", "team_tasks_submission_read"]) {
+    for (const operation of ["team_tasks_user_read", "team_tasks_memberships_read", "team_tasks_page_rpc"]) {
       assert.ok(records[0].spans.some(span => span.operation === operation), `${operation} is present in the request trace`);
     }
   } finally {
@@ -693,19 +731,29 @@ test("opt-in tracing reports a GlaTask read that settles after client disconnect
   }
 });
 
-test("proof submission HTTP route accepts five valid links and rejects invalid or excess links before writing", async () => {
+test("proof submission HTTP route accepts any combination of proof and rejects invalid or excess links before writing", async () => {
   const maxUrl = `https://outside.example/${"a".repeat(2048 - "https://outside.example/".length)}`;
   assert.equal(maxUrl.length, 2048);
   rpcCalls.length = 0;
   await serve(async base => {
     const headers = { Cookie: cookieFor(IDS.admin), "Content-Type": "application/json" };
-    const submit = proof_links => fetch(`${base}/api/glatask/tasks/20000000-0000-4000-8000-000000000001/actions`, {
-      method: "POST", headers, body: JSON.stringify({ action: "submit", proof_links })
+    const submit = proof => fetch(`${base}/api/glatask/tasks/20000000-0000-4000-8000-000000000001/actions`, {
+      method: "POST", headers, body: JSON.stringify({ action: "submit", ...proof })
     });
     const validLinks = [maxUrl, "https://outside.example/2", "http://outside.example/3", "https://outside.example/4", "https://outside.example/5"];
-    const valid = await submit(validLinks);
-    assert.equal(valid.status, 200);
-    assert.deepEqual(rpcCalls.at(-1).args.p_payload.proof_links, validLinks);
+    for (const proof of [
+      { proof_text: "Description only" },
+      { proof_links: validLinks },
+      { attachment_path: "task/employee/proof.csv", attachment_name: "proof.csv", attachment_content_type: "text/csv", attachment_size: 128 },
+      { proof_text: "Description and links", proof_links: validLinks },
+      { proof_text: "Description and file", attachment_path: "task/employee/proof.csv", attachment_name: "proof.csv", attachment_content_type: "text/csv", attachment_size: 128 },
+      { proof_links: validLinks, attachment_path: "task/employee/proof.csv", attachment_name: "proof.csv", attachment_content_type: "text/csv", attachment_size: 128 },
+      { proof_text: "All proof options", proof_links: validLinks, attachment_path: "task/employee/proof.csv", attachment_name: "proof.csv", attachment_content_type: "text/csv", attachment_size: 128 }
+    ]) {
+      const valid = await submit(proof);
+      assert.equal(valid.status, 200);
+      for (const [key, value] of Object.entries(proof)) assert.deepEqual(rpcCalls.at(-1).args.p_payload[key], value, `${key} reaches the database RPC`);
+    }
 
     for (const proof_links of [
       [`${maxUrl}a`],
@@ -714,10 +762,12 @@ test("proof submission HTTP route accepts five valid links and rejects invalid o
       [...validLinks, "https://outside.example/6"]
     ]) {
       const before = rpcCalls.length;
-      const rejected = await submit(proof_links);
+      const rejected = await submit({ proof_links });
       assert.equal(rejected.status, 400);
       assert.equal(rpcCalls.length, before);
     }
+    const empty = await submit({ proof_text: "  ", proof_links: [] });
+    assert.equal(empty.status, 400, "at least one proof item is still required");
   });
 });
 
